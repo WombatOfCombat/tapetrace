@@ -1,0 +1,54 @@
+# tapetrace: notes for coding agents
+
+KiCad `.kicad_pcb` → 3D-printable plate with raised ridges for copper tape. Parts are spread,
+the board is re-routed on one layer with jumper wires, and the result is an STL plus reports.
+Read `README.md` for what it does, `docs/STATUS.md` for where work stands, `docs/DECISIONS.md`
+for what is settled and why. The original design is in `docs/PLAN.md`.
+
+## Start of a session
+1. Read `docs/STATUS.md` (the "Next" list and the latest session log entry).
+2. `git log --oneline -15` and `git status`.
+3. `uv run pytest -m "not slow"` must pass before you change anything.
+
+## End of a session
+- Update `docs/STATUS.md`: the results table if numbers moved, Known issues, Next, and one
+  session-log entry (date, what changed, what was verified).
+- If a choice was made that a later session might be tempted to undo, add it to `docs/DECISIONS.md`.
+- Commit only when the user has said so; never push without asking.
+
+## Commands
+```sh
+uv sync
+uv run pytest -m "not slow"                    # ~15 s; run after every change
+uv run pytest                                  # + dense real board, ~45 s
+tests/fetch_test_data.sh                       # KiCad 6–10 demo boards (parser tests skip without)
+uv run tapetrace convert BOARD.kicad_pcb -o out/NAME [--set section.key=value]
+uv run tapetrace coupon -o out/coupon
+uv run python tools/gallery.py                 # side-by-side page of all examples, ~2 min
+uv run python tools/debug_render.py BOARD out.svg   # router debug view (ADAPT=1, CROP=U2.9)
+```
+
+## Map
+- `ingest/` reads KiCad (`sexpr.py` is the lossless parser).
+- `adapt/` contains rigid groups (`groups.py`) and spreading and snapping (`place.py`).
+- `route/core.py` is the search: lattice and Dijkstra, exit rays, jumpers, escapes, rip-up support.
+- `route/router.py` is the board-level layer: passes, the rip-up loop and final copper.
+- `drc.py` is the independent rule checker.
+- `solid.py` does the manifold3d geometry.
+- `export/` holds the SVG writer, report.md/json and the 3D preview.
+- `pipeline.py` ties it together: `layout_for()` picks the mode, `export()` writes the files.
+- `tests/fixtures/boards.py` generates the synthetic boards (Nano carrier, Uno shield, …).
+
+## Rules that are easy to break
+- **No hard-coded numbers.** Every tunable goes into `config.py` as `mm(default, description,
+  limits)`. A front end will be built from `tapetrace schema`.
+- **2D work stays in KiCad's frame** (y down). Only `export()` converts to the print frame via
+  `kicad_to_print`. Back-side footprints are stored already flipped, so never mirror twice.
+- **`drc.py` must not import from `route/`.** It is the independent check on the router.
+- **Outputs must be deterministic.** Identical input gives byte-identical STL and report; a test
+  checks this. Sort before iterating any set or dict that feeds output.
+- **Rigid groups keep their pad geometry exactly** (hypothesis test). Connectors are grouped on
+  a 10 mil lattice, not 2.54 mm, because of the Uno's 160 mil gap.
+- **Router changes:** check every fixture plus the gallery, then record the new numbers in
+  `docs/STATUS.md`. Unreachable pads are reported as hand wires, never silently dropped.
+- **Visual pages** (previews, galleries, diagrams) are offline local HTML. Never publish them.
