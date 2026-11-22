@@ -61,7 +61,8 @@ def board_summary(path: Path) -> dict:
     b = load_kicad(path)
     svg, stats = designed_svg(b)
     refs = sorted((c.ref for c in b.components if not c.virtual), key=_natural)
-    return {"name": path.name, "kicad_version": b.version, "refs": refs, "stats": stats, "svg": svg,
+    nets = sorted({p.net for _, p in b.pads() if p.net}, key=_natural)
+    return {"name": path.name, "kicad_version": b.version, "refs": refs, "nets": nets, "stats": stats, "svg": svg,
             "warnings": list(b.warnings)}
 
 

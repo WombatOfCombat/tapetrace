@@ -45,6 +45,10 @@ uv run tapetrace gui --export-static FILE      # the offline page
 - `route/reuse.py` decides which original tracks and vias to keep; the rest become hints.
 - `plates.py` covers the two-plate frames, dowels and plate labels.
 - `drc.py` is the independent rule checker.
+- `electrical.py` estimates current capacity (IPC-2221, derated for plastic), resistance and IPC-2221B
+  clearances from the finished layout plus the rule-check result, and warns about what a tape board
+  can't do (reflow, hot parts, fast nets, tombstoning). It changes no geometry; the IPC constants
+  are reference data, and the tunables are `copper.tape_*` and `electrical.*`.
 - `solid.py` does the manifold3d geometry (one plate per call).
 - `export/` holds the SVG writer, report.md/json and the 3D preview.
 - `pipeline.py` ties it together: `layout_for()` picks the mode, `export()` writes the files.

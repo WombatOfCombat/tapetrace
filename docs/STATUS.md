@@ -58,6 +58,10 @@ ecc83 2 jumpers; Nano 6; Uno 3; crossing 1; fan-out 0; pic 47 jumpers + 2 hand w
     command is then shown in the status line to copy by hand.
   - `[open results folder]` uses the directory picker (`webkitdirectory`). Chromium and Firefox
     have it; old Safari may not.
+- **The electrical estimate is rough.**
+  - IPC-2221 was fitted on FR-4 boards; the 0.75 plastic derating is a guess.
+  - Net resistance is an upper bound (all copper counted as one line).
+  - Power and fast nets are recognised by name patterns only.
 - **The app was checked only in headless Chromium** (screenshots plus a scripted run, cancel,
   validation, tooltips and the offline folder view). The user hasn't tried it in a real window
   yet. Firefox fallback: untested.
@@ -69,6 +73,8 @@ ecc83 2 jumpers; Nano 6; Uno 3; crossing 1; fan-out 0; pic 47 jumpers + 2 hand w
 2. **Smarter reuse:** when kept pieces block a net, drop only those pieces (rip-up knows the
    blockers) instead of choosing between all-kept and nothing-kept.
 3. **Physical tests:**
+   - Measure a taped trace's temperature rise at a known current (thermocouple or IR) to calibrate
+     `electrical.plastic_derating` (now a 0.75 guess on IPC-2221).
    - Print `out/coupon/coupon.stl` and tune the defaults.
    - Print the two plates of the Nano carrier, glue them with dowels, and check alignment and lead
      length.
@@ -169,3 +175,24 @@ ecc83 2 jumpers; Nano 6; Uno 3; crossing 1; fan-out 0; pic 47 jumpers + 2 hand w
       workflow, layout, contributing, license, and a "mostly vibecoded" disclaimer.
     - pyproject URLs.
   - **License:** GPL-3.0-or-later stays (copyleft: it may not go into closed-source software).
+- **2026-11-22 (electrical).** User request: estimate what the tape traces can carry from the tape
+  thickness and its tolerance (settings next to the trace width), and warn where a PCB expectation
+  can't be met. See DECISIONS 21.
+  - **Added:**
+    - `electrical.py`;
+    - `copper.tape_thickness`, `tape_thickness_tolerance` and `tape_resistivity`;
+    - an `electrical` settings section;
+    - an "Electrical estimate" section in report.md and an `electrical` key in report.json;
+    - a summary line in the app, plus an over-capacity line;
+    - a `net=amps` field kind in the app, with net-name suggestions from the board;
+    - inline-table read and write in the app's TOML code.
+  - **Defaults** give 2.4 A per 1.7 mm trace within +10 K, about 4 A to reach PLA's 55 C, and
+    0.34 mOhm/mm.
+  - **Verified:**
+    - 58 tests pass (5 new in `test_electrical.py`: the IPC formula against a hand calculation, the
+      clearance table, tombstone/hot-part/fast-net/SMD warnings, impossible settings, the
+      pipeline).
+    - STLs are byte-identical to the previous commit (20 files, one and two plates); only the
+      reports gained the new section.
+    - Headless Chromium: the new fields, net suggestions, a run with an overloaded net, and the
+      offline page loading a TOML profile with an inline table.

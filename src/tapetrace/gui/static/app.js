@@ -113,6 +113,7 @@ function kindOf(p) {
   if (p.enum) return { kind: "enum", options: p.enum };
   if (p.type === "boolean") return { kind: "bool" };
   if (p.type === "integer" || p.type === "number") return { kind: "num", int: p.type === "integer", min: p.minimum, max: p.maximum };
+  if (p.type === "object") return { kind: "map" };
   if (p.type === "array") {
     const it = p.items || {};
     if (it.type === "array") return { kind: "groups" };
@@ -129,6 +130,7 @@ function fmt(v) {
   if (v === null || v === undefined) return "auto";
   if (Array.isArray(v)) return v.map(x => Array.isArray(x) ? x.join(", ") : String(x)).join(Array.isArray(v[0]) ? "; " : ", ");
   if (typeof v === "boolean") return v ? "yes" : "no";
+  if (typeof v === "object") return Object.entries(v).map(([k, x]) => `${k}=${x}`).join(", ");
   return String(v);
 }
 function limitsText(k, unit) {
@@ -184,7 +186,9 @@ function buildField(sec, key) {
            k.nullable ? "auto = tapetrace picks (see above)" : "",
            k.kind === "refs" ? "references, comma separated (e.g. U1, J2)" : "",
            k.kind === "groups" ? "groups separated by ';', references by ',' (e.g. J1, J2; J3, J4)" : "",
-           k.kind === "nums" ? "numbers, comma separated" : ""].filter(Boolean).join("\n"),
+           k.kind === "nums" ? "numbers, comma separated" : "",
+           k.kind === "map" ? "net=amps, comma separated (e.g. +5V=1.5, GND=1.5); * and ? match any characters" : ""]
+          .filter(Boolean).join("\n"),
   });
   setTip(keyEl, tipFn);
   const get = () => S.values[sec][key];
@@ -214,7 +218,8 @@ function buildField(sec, key) {
       b.textContent = (on ? "(*) " : "( ) ") + fmt(b._o);
     });
   } else {
-    const wide = ["refs", "groups", "nums", "text"].includes(k.kind);
+    const wide = ["refs", "groups", "nums", "text", "map"].includes(k.kind);
+    const suggests = ["refs", "groups", "map"].includes(k.kind);
     const inp = el("input", { type: "text", class: wide ? "wide" : "", spellcheck: "false", autocomplete: "off",
                               "aria-label": `${sec}.${key}` });
     setTip(inp, tipFn);
@@ -235,24 +240,28 @@ function buildField(sec, key) {
       msg.textContent = r.error || "";
       if (!r.error) { S.values[sec][key] = r.value; delete S.errors[`${sec}.${key}`]; markChanged(); updateCounts(); updateButtons(); }
       else { S.errors[`${sec}.${key}`] = r.error; updateButtons(); }
-      if (k.kind === "refs" || k.kind === "groups") showSuggestions();
+      if (suggests) showSuggestions();
     });
     inp.addEventListener("blur", () => { if (!S.errors[`${sec}.${key}`]) f.refresh(); setTimeout(() => sugg.replaceChildren(), 200); });
-    inp.addEventListener("focus", () => { if (k.kind === "refs" || k.kind === "groups") showSuggestions(); });
+    inp.addEventListener("focus", () => { if (suggests) showSuggestions(); });
     const showSuggestions = () => {
       sugg.replaceChildren();
-      const refs = (S.board && S.board.refs) || [];
+      const isMap = k.kind === "map";
+      const refs = (S.board && (isMap ? S.board.nets : S.board.refs)) || [];
       if (!refs.length) return;
-      const tokens = inp.value.split(/[;,]/);
+      const tokens = inp.value.split(/[;,]/).map(t => t.split("=")[0]);
+      const lastRaw = inp.value.split(/[;,]/).pop();
+      if (isMap && lastRaw.includes("=")) return;
       const last = tokens[tokens.length - 1].trim().toUpperCase();
       const used = new Set(tokens.map(t => t.trim().toUpperCase()));
       const hits = refs.filter(r => r.toUpperCase().startsWith(last) && !used.has(r.toUpperCase())).slice(0, 10);
       for (const r of hits) {
-        const b = el("button", { class: "btn", text: `[${r}]`, "data-tip": `Add ${r} (a part on the loaded board).` });
+        const b = el("button", { class: "btn", text: `[${r}]`,
+                                 "data-tip": isMap ? `Add net ${r}, then type its current in amps.` : `Add ${r} (a part on the loaded board).` });
         b.addEventListener("mousedown", e => e.preventDefault());
         b.addEventListener("click", () => {
           const head = inp.value.replace(/[^;,]*$/, "");
-          inp.value = (head ? head.replace(/\s*$/, "") + " " : "") + r;
+          inp.value = (head ? head.replace(/\s*$/, "") + " " : "") + r + (isMap ? "=" : "");
           inp.dispatchEvent(new Event("input")); inp.focus();
         });
         sugg.append(b);
@@ -318,6 +327,17 @@ function parseInput(text, k) {
     const small = out.find(g => g.length < 2);
     return small ? { error: `a group needs at least two references: ${small[0]}` } : { value: out };
   }
+  if (k.kind === "map") {
+    const out = {};
+    for (const part of t.split(",").map(x => x.trim()).filter(Boolean)) {
+      const m = part.match(/^(.+?)\s*=\s*([^=]+)$/);
+      if (!m) return { error: `write net=amps: ${part}` };
+      const v = Number(m[2]);
+      if (!Number.isFinite(v) || v < 0) return { error: `not a current: ${m[2]}` };
+      out[m[1].trim()] = v;
+    }
+    return { value: out };
+  }
   return { value: t };
 }
 
@@ -382,6 +402,7 @@ function tomlValue(v) {
   if (typeof v === "string") return JSON.stringify(v);
   if (typeof v === "boolean") return v ? "true" : "false";
   if (typeof v === "number") return String(v);
+  if (v && typeof v === "object") return "{ " + Object.entries(v).map(([k, x]) => `${JSON.stringify(k)} = ${tomlValue(x)}`).join(", ") + " }";
   throw new Error("cannot write " + v);
 }
 function toToml(data) {
@@ -434,14 +455,23 @@ function bracketDepth(s) {
   }
   return d;
 }
-function toJsonValue(s) {   // single-quoted literal strings -> JSON strings; trailing commas dropped
+function toJsonValue(s) {   // literal strings -> JSON strings; inline tables -> objects; trailing commas dropped
   let out = "", q = null, buf = "";
+  const stack = [];
   for (let i = 0; i < s.length; i++) {
     const c = s[i];
     if (q === "'") { if (c === "'") { out += JSON.stringify(buf); q = null; buf = ""; } else buf += c; continue; }
     if (q === '"') { out += c; if (c === "\\") out += s[++i]; else if (c === '"') q = null; continue; }
     if (c === "'") { q = "'"; continue; }
     if (c === '"') q = '"';
+    if (c === "{" || c === "[") stack.push(c);
+    if (c === "}" || c === "]") stack.pop();
+    if (c === "=" && stack[stack.length - 1] === "{") { out += ":"; continue; }
+    if (stack[stack.length - 1] === "{" && /[A-Za-z0-9_-]/.test(c) && /[{,]\s*$/.test(out)) {
+      let key = "";
+      while (i < s.length && /[A-Za-z0-9_-]/.test(s[i])) key += s[i++];
+      i--; out += JSON.stringify(key); continue;
+    }
     out += c;
   }
   return out.replace(/,\s*\]/g, "]").replace(/(\d)_(?=\d)/g, "$1");
@@ -736,6 +766,15 @@ function renderSummary() {
   const hw = r.bodge_wires || [];
   row("hand wires", hw.length ? hw.map(w => `${w.net}: ${w.from} -> ${w.to}`).join("\n") : "0", hw.length ? "err" : "ok");
   row("rules", r.drc.ok ? "OK" : "NOT OK  " + (r.drc.summary || ""), r.drc.ok ? "ok" : "err");
+  const e = r.electrical;
+  if (e) {
+    const a = x => x >= 1 ? `${x.toFixed(1)} A` : `${Math.round(x * 1000)} mA`;
+    row("current (est.)", `about ${a(e.capacity_a)} per ${e.trace_width_mm} mm trace within +${e.temp_rise_k} K; `
+      + `about ${a(e.softening_a)} heats it to the plastic's ${e.substrate_max_c} C `
+      + `(tape ${+(e.tape_thickness_mm * 1000).toFixed(1)} um, -${+(e.tolerance * 100).toFixed(1)} %)`);
+    const bad = (e.nets || []).filter(n => n.status && n.status !== "ok");
+    if (bad.length) row("over capacity", bad.map(n => `${n.net}: ${a(n.current_a)} expected, ${a(n.capacity_a)} est. (${n.status})`).join("\n"), "err");
+  }
   for (const w of r.warnings || []) row("warning", w, "warn");
   const files = el("div", { class: "files" });
   const want = src.files.filter(f => /\.(stl|svg|md|json)$/.test(f) && !f.startsWith("preview/"));

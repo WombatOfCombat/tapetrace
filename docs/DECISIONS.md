@@ -100,3 +100,31 @@ To change one, add a new entry that says it replaces the old one.
       - Applied to buttons, tabs, inputs, the view frames, the report and log boxes, the tooltip,
         the setting rows' hover frame and the slider parts.
       - The app icon's board outline matches.
+21. **Electrical estimate (user request).** The report estimates what the taped traces can carry
+    and warns where a tape board falls short of a PCB. It changes no geometry; the STLs are the
+    same as without it.
+    - **Inputs:**
+      - `copper.tape_thickness` 0.035 mm (1 oz, the PCB standard) and
+        `copper.tape_thickness_tolerance` 0.10 (the usual foil tolerance), next to the trace width.
+        The thinnest case is used.
+      - `copper.tape_resistivity` (copper; aluminium tape possible).
+    - **Current:** IPC-2221 external conductors, `I = 0.048 dT^0.44 A^0.725`.
+      - The temperature rise is `electrical.max_temp_rise` (10 K).
+      - The result is multiplied by `electrical.plastic_derating` 0.75, because the formula assumes
+        FR-4. This factor is a guess until measured; measuring it is in Next.
+      - The current that reaches `electrical.substrate_max_temp` (55 C, PLA) is reported too.
+    - **Width:** the trace width, or the narrowest thin spot the rule check found on that net.
+    - **Resistance:** taken warm (ambient plus the allowed rise). A net's length is its copper area
+      divided by its width, an upper bound.
+    - **Warnings:**
+      - nets with `electrical.net_currents` above capacity, or with a drop above `max_drop`;
+      - gaps below IPC-2221B table 6-1 B2 when `max_voltage` is set;
+      - any SMD part (no reflow on plastic);
+      - two-pad SMD parts with uneven copper (tombstoning);
+      - power packages (`hot_part_pattern`);
+      - fast nets (`fast_net_pattern`);
+      - a temperature rise that would exceed the plastic's limit.
+    - Power nets (`power_net_pattern`) without an expected current only get a note with their
+      capacity, so ordinary boards don't fill up with warnings.
+    - Reference values (IPC constants, the clearance table, copper's temperature coefficient) are
+      constants in `electrical.py`, not settings. They are published data, not tunables.

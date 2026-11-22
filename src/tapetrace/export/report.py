@@ -107,6 +107,9 @@ def write_reports(out_dir: str, lay: Layout, cfg: Config, drc: dict, mesh: dict,
         L += ["## Warnings", ""] + [f"- {w}" for w in lay.warnings] + [""]
     if lay.notes:
         L += ["## Notes", ""] + [f"- {n}" for n in lay.notes] + [""]
+    if extra.get("electrical"):
+        from ..electrical import report_lines
+        L += report_lines(extra["electrical"])
     if not drc["ok"]:
         L += ["## Rule problems (KiCad coordinates, mm)", ""]
         for key in ("shorts", "gaps", "thin", "edge", "ring", "broken"):

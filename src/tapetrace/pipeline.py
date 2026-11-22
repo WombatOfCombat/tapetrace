@@ -239,6 +239,8 @@ def _finish(lay: Layout, cfg: Config, out_dir: str, extra: dict, mesh: dict, par
     """Rule check, warnings, reports and preview (shared by one and two plates)."""
     emit("check", "rule check and reports")
     rep = DRC.check(lay, cfg)
+    from .electrical import analyse
+    elec = analyse(lay, cfg, rep)
     fits, rot = DRC.bed_fit(lay.outline, cfg)
     x0, y0, x1, y1 = lay.outline.bounds
     _thickness_warnings(lay, cfg)
@@ -247,7 +249,7 @@ def _finish(lay: Layout, cfg: Config, out_dir: str, extra: dict, mesh: dict, par
         lay.warnings.append(f"board {x1 - x0:.1f} x {y1 - y0:.1f} mm does not fit the "
                             f"{cfg.printer.bed_x:g} x {cfg.printer.bed_y:g} mm bed")
     info = {**extra, "board_size": [round(x1 - x0, 2), round(y1 - y0, 2)], "fits_bed": fits, "bed_rotate": rot,
-            **(more or {})}
+            **(more or {}), "electrical": elec}
     data = write_reports(out_dir, lay, cfg, rep, mesh, info) if cfg.output.report else {}
     if cfg.output.preview:
         from .export.preview import write_preview

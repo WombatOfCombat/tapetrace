@@ -55,6 +55,12 @@ CAD program, print, tape and cut. tapetrace automates the part in between. It re
 - **Nothing is dropped silently.**
   - Connections the router can't make are listed as wires to add by hand.
   - An independent rule checker verifies gaps, widths, rings, connectivity and thickness.
+- **A rough electrical estimate.**
+  - From the tape thickness and its tolerance, each trace's current capacity is estimated (IPC-2221,
+    derated for plastic), with its resistance and voltage drop.
+  - Warnings flag where a tape board falls short of a PCB: nets above their expected current,
+    gaps too small for the voltage, plastic that would soften, SMD parts that can't be reflowed,
+    tombstoning risk, hot power packages, and fast signals without a ground plane.
 - **Every number is a setting:** trace width, gaps, heights, holes, router costs and more, each
   with its unit, limits and a description.
 
@@ -65,7 +71,7 @@ CAD program, print, tape and cut. tapetrace automates the part in between. It re
 | Works | KiCad 6–10 boards, one or two plates, routing with bridges/jumpers, part spreading, rule check, STL/SVG/report output, 3D preview, the local app, the offline page |
 | Tested | 50+ automated tests, synthetic boards (Arduino Nano carrier, Uno shield, …) and KiCad's own demo boards |
 | Not yet verified physically | Printing the calibration coupon, taping and cutting, gluing two plates, soldering. The defaults are educated guesses until then |
-| Known limits | Dense boards can need a hand wire (KiCad's PIC programmer demo: 1 wire, ~4.5 min). The default 3.6 mm two-plate stack is thicker than standard 3 mm header tails, so it needs long-tail headers or machined sockets (the report warns). SMD parts are limited to simple 2-pad parts. Gerber input is planned, not done |
+| Known limits | Current ratings are an IPC-2221 estimate derated for plastic, not measured. Dense boards can need a hand wire (KiCad's PIC programmer demo: 1 wire, ~4.5 min). The default 3.6 mm two-plate stack is thicker than standard 3 mm header tails, so it needs long-tail headers or machined sockets (the report warns). SMD parts are limited to simple 2-pad parts. Gerber input is planned, not done |
 
 Details, numbers and the to-do list: [docs/STATUS.md](docs/STATUS.md). Settled design choices and
 why: [docs/DECISIONS.md](docs/DECISIONS.md).
@@ -241,7 +247,8 @@ and a description. They come in sections:
 |---|---|
 | `printer` | nozzle, layer height, bed size, smallest gap, hole compensation |
 | `process` | one or two plates, plate and ridge heights, lead length, edges, dowels |
-| `copper` | trace width, clearance, pad sizes, bridge and jumper holes |
+| `copper` | trace width, tape thickness and tolerance, clearance, pad sizes, bridge and jumper holes |
+| `electrical` | temperature rise, ambient, plastic softening point, expected net currents, max voltage, warning patterns |
 | `placement` | spreading, snapping, rigid groups, outline policy |
 | `route` | mode, grid, costs of bridges/jumpers/joints, rip-up, per-part overrides |
 | `text` | engraved guide: height, stroke, depth |
@@ -261,6 +268,15 @@ Physical defaults worth knowing:
   body.
 - **Mirroring:** the top plate is printed as KiCad shows it; the bottom plate is mirrored because it
   is seen from the back.
+- **Electrical estimate:**
+  - Tape: 35 µm foil (1 oz, the PCB standard) with ±10 % tolerance; the estimate uses the thinnest
+    case.
+  - A 1.7 mm trace carries about 2.4 A for a 10 K rise, and about 4 A heats it to 55 °C, where PLA
+    starts to soften (`electrical.substrate_max_temp`). It has about 0.34 mΩ per mm.
+  - This is IPC-2221 times 0.75 for the plastic, a rough figure until someone measures it on a
+    real board.
+  - List expected currents with `electrical.net_currents = {"+5V" = 1.5}` to get warnings, and set
+    `electrical.max_voltage` to have the gaps checked against IPC-2221B.
 
 ## How it works
 
@@ -273,7 +289,8 @@ Physical defaults worth knowing:
    - Bridges are edges between the layers; jumpers are fixed-span edges.
    - Several passes run, each putting the nets that failed first. Targeted rip-up frees pads that
      other nets have walled in.
-5. `drc.py` is an independent rule checker; it shares no code with the router.
+5. `drc.py` is an independent rule checker; it shares no code with the router. `electrical.py`
+   then estimates current capacity, resistance and clearances, and flags what a tape board can't do.
 6. `solid.py` builds each plate with [manifold3d](https://github.com/elalish/manifold).
    `export/` writes the STLs, SVGs, reports and the 3D preview.
 7. `gui/` serves the app. It runs the CLI as a subprocess and reads its output files, so the app
@@ -289,6 +306,7 @@ src/tapetrace/
   adapt/            rigid groups, spreading, snapping
   route/            router: lattice search, passes, rip-up, track reuse
   drc.py            independent rule checker
+  electrical.py     current/resistance estimate and PCB-expectation warnings
   plates.py         two-plate frames, dowels, labels
   solid.py          3D geometry (manifold3d)
   export/           SVG, reports, 3D preview, "as designed" drawing

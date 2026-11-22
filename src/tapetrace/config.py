@@ -69,6 +69,15 @@ class Process(_Section):
 class Copper(_Section):
     """Ridge (copper) geometry rules."""
     trace_width: float = mm(1.7, "Ridge width of a trace.", ge=0.3, le=10)
+    tape_thickness: float = mm(0.035, "Thickness of the tape's metal foil, without the adhesive (copper tape is "
+                                      "usually 0.035-0.06 mm; 0.035 mm = 1 oz copper, the PCB standard). Used only "
+                                      "for the current and resistance estimate.", ge=0.005, le=1)
+    tape_thickness_tolerance: float = Field(
+        0.10, ge=0, le=0.9, description="Manufacturing tolerance of the foil thickness, as a fraction (0.10 = "
+                                        "+/-10 %, the usual foil tolerance). The estimate uses the thinnest case.")
+    tape_resistivity: float = Field(
+        1.724e-8, gt=0, le=1e-6, json_schema_extra={"unit": "ohm m"},
+        description="Resistivity of the foil at 20 C: 1.724e-8 = annealed copper, 2.65e-8 = aluminium tape.")
     clearance: float = mm(0.8, "Preferred gap between ridges of different nets (soft; min_gap is the hard limit).",
                           ge=0.2, le=10)
     pad_max: float = mm(2.6, "Largest pad diameter. Pads shrink where neighbours are closer.", ge=0.5, le=20)
@@ -81,6 +90,48 @@ class Copper(_Section):
     smd_min_pitch: float = mm(2.0, "SMD parts with a finer pad pitch are reported as unsupported.", ge=0.1)
     regenerate_pads: bool = Field(True, description="Replace footprint pads with tape-friendly pads when routing.")
     arc_tolerance: float = mm(0.02, "Max chord error when turning arcs into segments.", ge=0.001, le=1)
+
+
+class Electrical(_Section):
+    """Rough electrical estimate of the taped traces, and warnings where a normal PCB would do better.
+    Changes no geometry. Current capacity follows IPC-2221 (external layers), derated for the plastic."""
+    max_temp_rise: float = Field(10.0, gt=0, le=100, json_schema_extra={"unit": "K"},
+                                 description="Temperature rise a trace may reach at its rated current (10 K is "
+                                             "the usual design value).")
+    ambient: float = Field(25.0, ge=-40, le=100, json_schema_extra={"unit": "C"},
+                           description="Ambient temperature the board works in.")
+    substrate_max_temp: float = Field(
+        55.0, ge=30, le=300, json_schema_extra={"unit": "C"},
+        description="Temperature at which the printed plastic starts to soften (PLA ~55, PETG ~75, ABS/ASA ~95). "
+                    "Traces must stay below it; reflow and hot air are impossible.")
+    plastic_derating: float = Field(
+        0.75, gt=0, le=1, description="Factor on the IPC-2221 current: the formula assumes FR-4, and printed "
+                                      "plastic carries heat away less well. A rough guess until measured.")
+    net_currents: dict[str, float] = Field(
+        default_factory=dict, json_schema_extra={"unit": "A"},
+        description="Expected current per net, e.g. {\"+5V\" = 1.5, \"GND\" = 1.5}. Names may use * and ?. "
+                    "Nets above their estimated capacity get a warning.")
+    max_voltage: float | None = Field(
+        None, ge=0, le=10000, json_schema_extra={"unit": "V"},
+        description="Highest voltage between any two nets. Empty = not checked. When set, the gaps are "
+                    "checked against IPC-2221B (external, uncoated).")
+    max_drop: float = Field(0.1, gt=0, le=100, json_schema_extra={"unit": "V"},
+                            description="Largest acceptable voltage drop along a net with an expected current.")
+    power_net_pattern: str = Field(
+        r"(?i)^/?(\+?\d+V\d*|\+?\d+V\d*_.*|VCC.*|VDD.*|VIN.*|VBAT.*|VBUS.*|VSS.*|V\+|V-|[ADP]?GND.*|PWR.*|"
+        r"\+?VS|VSUPPLY.*)$",
+        description="Regular expression for power and ground nets; the report lists their capacity.")
+    fast_net_pattern: str = Field(
+        r"(?i)(USB|^/?D[+-]$|^/?D[PM]$|CLK|SCK$|XTAL|OSC|ETH|HDMI|LVDS|MIPI|RF|^/?ANT)",
+        description="Regular expression for nets that may carry fast signals; they get a warning (no ground "
+                    "plane, no controlled impedance).")
+    hot_part_pattern: str = Field(
+        r"(?i)(TO-?220|TO-?247|TO-?3P|TO-?263|TO-?252|D2PAK|DPAK|Heatsink)",
+        description="Regular expression on footprint names of parts that can run hot (power packages).")
+    tombstone_ratio: float = Field(
+        2.5, gt=1, le=100, description="Two-pad SMD parts whose pads have more than this ratio of copper area "
+                                       "nearby are flagged: uneven heating lifts one end (tombstoning).")
+    tombstone_radius: float = mm(3.0, "Radius around each SMD pad in which copper area is compared.", ge=0.5, le=20)
 
 
 class Placement(_Section):
@@ -195,6 +246,7 @@ class Config(_Section):
     printer: Printer = Field(default_factory=Printer)
     process: Process = Field(default_factory=Process)
     copper: Copper = Field(default_factory=Copper)
+    electrical: Electrical = Field(default_factory=Electrical)
     placement: Placement = Field(default_factory=Placement)
     route: Route = Field(default_factory=Route)
     text: Text = Field(default_factory=Text)
