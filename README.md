@@ -4,8 +4,8 @@ Turn a KiCad board into 3D-printable plates with raised ridges for the **copper-
 print the plates, lay copper tape over the ridges, cut along their edges, and solder through-hole
 parts to the tape. No etching, no chemicals, no PCB order.
 
-> **Disclaimer: this project is mostly vibecoded.** Most of the code was written by an AI coding
-> assistant (Claude) under the author's direction and review, with automated tests and checks, but
+> **Disclaimer: this project is mostly coded by AI (vibecoded).** Most of the code was written by an AI coding
+> assistant (Claude) under the author's direction and review (feel free to dig for my API keys), with automated tests and checks, but
 > without the line-by-line scrutiny of hand-written software. It works on the boards it has been
 > tried on. The printed and taped results **have not been physically verified yet** (see
 > [Project status](#project-status)). Check the rule-check report and the continuity list
