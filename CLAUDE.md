@@ -1,7 +1,7 @@
 @AGENTS.md
 
 ## Claude Code specifics
-- 3D-print and geometry work here doesn't use the tailnet or legacy-pc skills.
+- This is a 3D-print and geometry project; no home-network or machine-specific tooling is needed.
 - Verify visual output with headless Chromium screenshots before showing it to the user. A
   screenshot of a page scrolled to an anchor comes out blank, so screenshot a copy that shows
   only that section.

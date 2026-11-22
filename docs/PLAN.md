@@ -128,7 +128,7 @@ tapetrace/  pyproject.toml  uv.lock  README.md
 - `board.stl`
 - `copper_ridge_side.svg`, also usable as a vinyl-cutter template
 - `report.md` / `report.json`: scale, groups, jumpers, warnings, resolved config, and a continuity checklist of pairs that should and shouldn't beep
-- `preview/viewer.html` + `viewer_data.js`, offline. Reuse the raw-WebGL, base64-mesh pattern from `~/stl/hinged_cover/preview/viewer.html` and `hinged_cover.py:795-830` (no three.js and no network). Layer toggles: ridges, holes, jumpers, component-side guide.
+- `preview/viewer.html` + `viewer_data.js`, offline. Raw WebGL with base64-encoded meshes, adapted from an earlier project of the author (no three.js and no network). Layer toggles: ridges, holes, jumpers, component-side guide.
 
 ## Milestones (each ends with something printable)
 

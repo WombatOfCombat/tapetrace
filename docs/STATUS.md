@@ -157,3 +157,15 @@ ecc83 2 jumpers; Nano 6; Uno 3; crossing 1; fan-out 0; pic 47 jumpers + 2 hand w
     regenerated from `tests/fixtures/boards.py` (`out/` is not versioned).
   - **Verified:** headless Chromium 155 screenshots: bevels on every box, white rest, green hover,
     mint selection. `pytest -m "not slow"` passes.
+- **2026-11-22 (publishing).** Prepared for a public repository (github.com/WombatOfCombat/tapetrace).
+  - **Security scan:** no API keys, tokens, private keys or passwords in the tracked files or the
+    git history. The only hit was the word "password" in the GPL text. No home paths, hostnames
+    or IP addresses.
+  - **Changed:**
+    - `.gitignore` covers caches, build output, editors and secret files (`.env*`, `*.pem`,
+      `*.key`).
+    - `CLAUDE.md` and `docs/PLAN.md` no longer refer to the author's local tooling or folders.
+    - README rewritten: outline, installation (Linux script, manual, offline page), project status,
+      workflow, layout, contributing, license, and a "mostly vibecoded" disclaimer.
+    - pyproject URLs.
+  - **License:** GPL-3.0-or-later stays (copyleft: it may not go into closed-source software).

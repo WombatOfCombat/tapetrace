@@ -1,6 +1,33 @@
+# Python
 .venv/
 __pycache__/
+*.py[cod]
 *.egg-info/
-out/
+build/
+dist/
+.eggs/
+
+# tools
 .pytest_cache/
+.hypothesis/
+.ruff_cache/
+.mypy_cache/
+.coverage
+htmlcov/
+
+# generated output and downloaded test boards
+out/
 tests/data/downloads/
+
+# editors / OS
+.idea/
+.vscode/
+*.swp
+.DS_Store
+
+# secrets and local settings (never commit)
+.env
+.env.*
+*.pem
+*.key
+.claude/settings.local.json
