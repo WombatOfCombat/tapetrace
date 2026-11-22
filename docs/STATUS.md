@@ -12,6 +12,7 @@ Living handoff file: what works, what's broken, what's next. Update it at the en
 | M4 | negotiated congestion + bend cost, preview, KiCad write-back | preview done; the other two pending |
 | M5 | Gerber/Excellon as-is, SMD parts | pending (SMD on F now lands on the top plate for free) |
 | 2S | two plates: bridges, component-side joints on exposed pins, dowels, design tracks reused | done 2026-11-22 |
+| FE | front end: `tapetrace gui` local app, offline page, `install.sh`, GPL-3.0 | done 2026-11-22 (v1: settings, run, results) |
 
 ## Results with default settings: two plates (`tools/gallery.py`, 2026-11-22)
 | board | output | bridges | top joints | nets kept as designed | hand wires | rules | time |
@@ -47,9 +48,19 @@ ecc83 2 jumpers; Nano 6; Uno 3; crossing 1; fan-out 0; pic 47 jumpers + 2 hand w
   to cut.
 - **Guide labels** sometimes sit on pads in small footprints. On the top plate they are cut back
   from the copper, so some get clipped.
-- **Lint:** `ruff check` with the extended rule set reports 60 style findings (54 before this
-  session). The new ones are B023 in the union-find closures in `drc.py` and `route/reuse.py`
-  (false positives: the closure is used only inside its loop) and string-concatenation style.
+- **Lint:** `ruff check .` reports 62 style findings (63 before the front-end session). Among them
+  are B023 in the union-find closures in `drc.py` and `route/reuse.py` (false positives: the
+  closure is used only inside its loop) and string-concatenation style. `src/tapetrace/gui`,
+  `progress.py` and `tests/test_gui.py` are clean.
+- **App, browser limits:**
+  - The 3D tab needs WebGL2.
+  - On the offline page, `[copy command]` may not reach the clipboard from a `file://` page; the
+    command is then shown in the status line to copy by hand.
+  - `[open results folder]` uses the directory picker (`webkitdirectory`). Chromium and Firefox
+    have it; old Safari may not.
+- **The app was checked only in headless Chromium** (screenshots plus a scripted run, cancel,
+  validation, tooltips and the offline folder view). The user hasn't tried it in a real window
+  yet. Firefox fallback: untested.
 
 ## Next (in order)
 1. **Negotiated-congestion routing** (PathFinder-style present and history costs) plus bend
@@ -67,6 +78,12 @@ ecc83 2 jumpers; Nano 6; Uno 3; crossing 1; fan-out 0; pic 47 jumpers + 2 hand w
 5. **Mechanical pads** (no net, or mounting holes): print just the hole with no ridge. ecc83
    already keeps its outline now, because the original placement is tried first.
 6. **M5:** Gerber/Excellon as-is through gerbonara; SMD parts beyond 2-pad.
+7. **Front end, next steps** (scoped out of v1 by the user):
+   - Compare runs: history with settings and numbers side by side.
+   - Click parts on the board to set per-part options (rigid groups, `top_joint_parts`,
+     `no_group`). The settings form already autocompletes references.
+   - Overall progress fraction for runs (today: the stage text, plus a bar only for routing passes,
+     rip-up and spacing).
 
 ## Ideas (not scheduled)
 - A printed "overpass" instead of a jumper: superseded by the two plates.
@@ -96,5 +113,38 @@ ecc83 2 jumpers; Nano 6; Uno 3; crossing 1; fan-out 0; pic 47 jumpers + 2 hand w
     - The gallery numbers above.
     - One-plate output byte-identical with the new features off.
     - Previews checked in headless Chromium.
-  - **Not committed:** waiting for the user.
+  - Committed as a3f3d5f.
 
+- **2026-11-22 (later).** Front end v1, as planned with the user. See DECISIONS 17–19.
+  - **Added:**
+    - `tapetrace gui`: a stdlib server on 127.0.0.1 with a token cookie for GETs, an
+      X-Tapetrace-Token header for POSTs, a Host check and a CSP.
+      - Runs are `tapetrace convert --progress` subprocesses.
+      - Board upload; cancel (killpg); zip and file downloads; idle exit.
+      - The window is a Chromium-family `--app` window, else the default browser.
+    - The UI (`gui/static`) follows the user's design rules.
+      - The settings form is built from the schema: units, limits, defaults, `[auto]` for
+        nullable fields, reference autocomplete.
+      - Profiles in TOML (JS writer, plus a reader for the subset), and `[copy command]`.
+      - Tabs: board as designed, plates (outlines, palette), 3D, report with downloads, log.
+    - `tapetrace gui --export-static` writes the offline page: settings, profile and command
+      export, and opening a results folder (3D included).
+    - `install.sh`: uv tool or venv, `.desktop`, icon, offline page, manifest-based `--uninstall`.
+    - LICENSE (GPL-3.0-or-later).
+    - Small supporting changes:
+      - `progress.py` and `convert --progress`;
+      - `-c` accepts `.json`;
+      - the `gui` settings section, left out of report.json;
+      - SVG `data-layer` attributes;
+      - `export/designed.py`, moved out of the gallery;
+      - the viewer split into `VIEWER_CORE`, with `viewer.html` unchanged in behaviour.
+  - **Verified:**
+    - 53 tests pass (9 new in `test_gui.py`).
+    - STL, report.json and report.md are byte-identical to before the session for every fixture
+      and ecc83, one and two plates.
+    - The gallery rebuilds.
+    - Headless Chromium: a scripted run, tooltips, hover swap, field errors, cancel on pic (the
+      process is gone), and the offline page viewing a results folder.
+    - `install.sh` and `--uninstall` tested in a temporary HOME, both the uv and the venv path;
+      `desktop-file-validate` passes; the installed app serves its page and exits when idle.
+  - Committed at the user's request.

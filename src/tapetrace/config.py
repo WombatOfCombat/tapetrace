@@ -169,10 +169,26 @@ class Text(_Section):
 
 
 class Output(_Section):
-    stl: bool = True
-    svg: bool = True
-    report: bool = True
-    preview: bool = True
+    """Files written by a run."""
+    stl: bool = Field(True, description="Write the printable STL files.")
+    svg: bool = Field(True, description="Write SVG drawings: plates, vinyl-cutter templates, component guide.")
+    report: bool = Field(True, description="Write report.md and report.json (rules, hand wires, continuity list).")
+    preview: bool = Field(True, description="Write the offline 3D preview (preview/viewer.html).")
+
+
+class Gui(_Section):
+    """The local app (`tapetrace gui`). Does not change any output."""
+    max_upload_mb: float = Field(50.0, ge=1, le=2000, json_schema_extra={"unit": "MB"},
+                                 description="Largest board file the app accepts.")
+    keep_runs: int = Field(10, ge=1, le=1000, description="Finished runs kept in the cache folder; older ones "
+                                                          "are deleted when a new run starts.")
+    heartbeat_s: float = Field(5.0, ge=1, le=600, json_schema_extra={"unit": "s"},
+                               description="How often the open window tells the app it is still there.")
+    idle_timeout_s: float = Field(60.0, ge=5, le=86400, json_schema_extra={"unit": "s"},
+                                  description="The app quits this long after its window was closed, "
+                                              "unless a run is still going.")
+    poll_ms: int = Field(500, ge=100, le=10000, json_schema_extra={"unit": "ms"},
+                         description="How often the window asks for run progress.")
 
 
 class Config(_Section):
@@ -183,6 +199,7 @@ class Config(_Section):
     route: Route = Field(default_factory=Route)
     text: Text = Field(default_factory=Text)
     output: Output = Field(default_factory=Output)
+    gui: Gui = Field(default_factory=Gui)
 
     # ---- derived values -------------------------------------------------------------------
     def layers(self, h: float) -> float:
@@ -259,7 +276,7 @@ def load_config(path: str | Path | None = None, overrides: list[str] | None = No
     data: dict = {}
     if path:
         with open(path, "rb") as f:
-            data = tomllib.load(f)
+            data = json.load(f) if str(path).lower().endswith(".json") else tomllib.load(f)
     for o in overrides or []:
         apply_override(data, o)
     return Config.model_validate(data)

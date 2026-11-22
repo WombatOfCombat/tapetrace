@@ -72,7 +72,7 @@ def write_reports(out_dir: str, lay: Layout, cfg: Config, drc: dict, mesh: dict,
         "warnings": lay.warnings,
         "notes": lay.notes,
         "stats": lay.stats,
-        "config": json.loads(cfg.model_dump_json()),
+        "config": json.loads(cfg.model_dump_json(exclude={"gui"})),   # gui settings change no output
     }
     with open(f"{out_dir}/report.json", "w") as f:
         json.dump(data, f, indent=2)

@@ -28,10 +28,10 @@ def cmd_coupon(args) -> int:
     from shapely.ops import unary_union
     all_ridges = unary_union([layers.ridges, *[g for g, _ in layers.ridge_heights]])
     write_svg(os.path.join(args.out, "coupon.svg"),
-              [(layers.plate, 'fill="#d8d2c4"'),
-               (all_ridges, 'fill="#c87533"'),
-               (layers.engrave_top, 'fill="#6b6457"'),
-               (layers.holes, 'fill="#ffffff"')],
+              [(layers.plate, 'data-layer="plate" fill="#d8d2c4"'),
+               (all_ridges, 'data-layer="ridges" fill="#c87533"'),
+               (layers.engrave_top, 'data-layer="engrave" fill="#6b6457"'),
+               (layers.holes, 'data-layer="holes" fill="#ffffff"')],
               layers.plate.bounds, title="tapetrace coupon (ridge side)")
     checks = mesh_checks(solid, info["holes"])
     report = {"coupon": info, "mesh": checks, "notes": cfg.rounding_notes()}
@@ -48,8 +48,20 @@ def cmd_schema(args) -> int:
 
 def cmd_convert(args) -> int:
     from .pipeline import run
+    if args.progress:
+        from . import progress
+        progress.enable()
     cfg = load_config(args.config, args.set)
     return run(args.board, args.out, cfg)
+
+
+def cmd_gui(args) -> int:
+    if args.export_static:
+        from .gui.static_export import build
+        print(f"wrote {build(args.export_static)}")
+        return 0
+    from .gui.launch import main as gui_main
+    return gui_main(args.board, args.config, args.set, args.port, args.no_browser)
 
 
 def main(argv: list[str] | None = None) -> int:
@@ -59,11 +71,19 @@ def main(argv: list[str] | None = None) -> int:
     p.add_argument("board", help=".kicad_pcb file")
     p.add_argument("-o", "--out", default="out", help="output directory")
     _common(p)
+    p.add_argument("--progress", action="store_true", help="write progress as JSON lines to stderr (for front ends)")
     p.set_defaults(fn=cmd_convert)
     p = sub.add_parser("coupon", help="calibration coupon")
     p.add_argument("-o", "--out", default="out", help="output directory")
     _common(p)
     p.set_defaults(fn=cmd_coupon)
+    p = sub.add_parser("gui", help="the local app (opens a window)")
+    p.add_argument("board", nargs="?", help=".kicad_pcb file to open at start")
+    p.add_argument("--port", type=int, default=0, help="port on 127.0.0.1 (default: any free port)")
+    p.add_argument("--no-browser", action="store_true", help="only print the address, open no window")
+    p.add_argument("--export-static", metavar="FILE", help="write the offline page (one HTML file) and exit")
+    _common(p)
+    p.set_defaults(fn=cmd_gui)
     p = sub.add_parser("schema", help="print the settings JSON Schema")
     p.set_defaults(fn=cmd_schema)
     args = ap.parse_args(argv)

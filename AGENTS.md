@@ -30,6 +30,9 @@ uv run tapetrace convert BOARD.kicad_pcb -o out/NAME [--set section.key=value]
 uv run tapetrace coupon -o out/coupon
 uv run python tools/gallery.py                 # side-by-side page of all examples, ~2 min
 uv run python tools/debug_render.py BOARD out.svg   # router debug view (ADAPT=1, CROP=U2.9)
+uv run tapetrace gui [BOARD] [--no-browser]    # the local app (prints its URL with the token)
+uv run tapetrace gui --export-static FILE      # the offline page
+./install.sh [--uninstall]                     # user install: uv tool or venv, .desktop, icon
 ```
 
 ## Map
@@ -45,6 +48,14 @@ uv run python tools/debug_render.py BOARD out.svg   # router debug view (ADAPT=1
 - `solid.py` does the manifold3d geometry (one plate per call).
 - `export/` holds the SVG writer, report.md/json and the 3D preview.
 - `pipeline.py` ties it together: `layout_for()` picks the mode, `export()` writes the files.
+- `progress.py` emits coarse progress events (JSON lines on stderr, only with `convert --progress`).
+- `gui/` is the local app:
+  - `server.py`: stdlib HTTP on 127.0.0.1, with a token and Host check; runs = CLI subprocesses.
+  - `launch.py`: the window.
+  - `static_export.py`: the offline page.
+  - `static/`: `app.html`, `app.css`, `app.js` (vanilla JS, no build step).
+  - The 3D view reuses `export/preview.VIEWER_CORE` (`tapetraceViewer(canvas, data)`).
+  - `export/designed.py` draws the board as designed (also used by the gallery).
 - `tests/fixtures/boards.py` generates the synthetic boards (Nano carrier, Uno shield, …).
 
 ## Rules that are easy to break
@@ -67,3 +78,16 @@ uv run python tools/debug_render.py BOARD out.svg   # router debug view (ADAPT=1
 - **Router changes:** check every fixture plus the gallery, then record the new numbers in
   `docs/STATUS.md`. Unreachable pads are reported as hand wires, never silently dropped.
 - **Visual pages** (previews, galleries, diagrams) are offline local HTML. Never publish them.
+- **`gui/` must not import `route/`, `adapt/` or `pipeline`.** It runs the CLI and reads its output
+  files, so the app can't drift from what `tapetrace convert` does.
+- **Progress events go to stderr only,** and only with `--progress`. Outputs must stay
+  byte-identical with and without it (a test checks this).
+- **The `gui` settings section never changes an output.** It is left out of report.json.
+- **App look (DECISIONS 18):**
+  - Black background; text and outlines only, all from the palette in `app.css`.
+  - Pressable = green swaps to magenta on hover; grey = not pressable (use `aria-disabled`, not
+    `disabled`, so the hover help still shows).
+  - Every control and setting has hover help. Use ASCII (`[x]`, `( )`, `[+]`) rather than icons.
+  - The 3D canvas keeps its own shading.
+- **The page's CSP forbids inline scripts and style attributes.** Set styles through CSSOM
+  (`el.style…`), and pass data in the `#boot` JSON block.

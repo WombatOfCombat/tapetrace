@@ -1,0 +1,93 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>tapetrace</title>
+<link rel="icon" href="/static/icon.svg">
+<link rel="stylesheet" href="/static/app.css">
+</head>
+<body>
+<script type="application/json" id="boot">%BOOT%</script>
+
+<header id="top">
+  <span class="brand" data-tip="tapetrace: KiCad board -> printable plates with raised ridges for copper tape.">tapetrace</span>
+  <span id="boardname" class="dim">no board</span>
+  <nav class="actions" aria-label="actions">
+    <button class="btn" id="b-open">[open board]</button>
+    <input type="file" id="f-board" accept=".kicad_pcb" hidden>
+    <button class="btn" id="b-run">[&gt; run]</button>
+    <button class="btn" id="b-cancel">[cancel]</button>
+    <span class="sep">|</span>
+    <button class="btn" id="b-load">[load profile]</button>
+    <input type="file" id="f-profile" accept=".toml,.json" hidden>
+    <button class="btn" id="b-save">[save profile]</button>
+    <button class="btn" id="b-cmd">[copy command]</button>
+    <button class="btn" id="b-reset">[reset all]</button>
+    <span class="sep">|</span>
+    <button class="btn" id="b-results">[open results folder]</button>
+    <input type="file" id="f-results" webkitdirectory multiple hidden>
+  </nav>
+</header>
+
+<main>
+  <aside id="settings" aria-label="settings">
+    <div class="filter">
+      <input id="filter" type="text" placeholder="filter settings..." autocomplete="off" spellcheck="false"
+             data-tip="Show only settings whose name or help text contains this.">
+      <button class="btn chk" id="changed-only" role="switch" aria-checked="false"
+              data-tip="Show only settings changed from their defaults.">[ ] changed only</button>
+    </div>
+    <div id="sections"></div>
+  </aside>
+
+  <section id="results">
+    <nav id="tabs" role="tablist" aria-label="views">
+      <button class="tab" role="tab" data-tab="board">[board]</button>
+      <button class="tab" role="tab" data-tab="plates">[plates]</button>
+      <button class="tab" role="tab" data-tab="3d">[3d]</button>
+      <button class="tab" role="tab" data-tab="report">[report]</button>
+      <button class="tab" role="tab" data-tab="log">[log]</button>
+    </nav>
+    <div id="panes">
+      <div class="pane" id="p-board" role="tabpanel">
+        <div class="paneinfo" id="board-info"></div>
+        <div class="stage" id="board-stage"><div class="empty" id="board-empty"></div></div>
+      </div>
+      <div class="pane" id="p-plates" role="tabpanel">
+        <div class="subtabs" id="plate-tabs"></div>
+        <div class="stage" id="plate-stage"><div class="empty">no results yet: open a board and run it</div></div>
+        <div class="legend" id="plate-legend"></div>
+      </div>
+      <div class="pane" id="p-3d" role="tabpanel">
+        <div class="controls" id="v-controls">
+          <button class="btn" data-view="ridge" data-tip="Look at the solder side (bottom plate).">[solder side]</button>
+          <button class="btn" data-view="comp" data-tip="Look at the component side, the side the parts go in. Matches KiCad's top view.">[component side]</button>
+          <button class="btn" data-view="iso" data-tip="Three-quarter view.">[3/4]</button>
+          <span class="sep">|</span>
+          <button class="btn chk" data-set="jump" role="switch" aria-checked="true" data-tip="Show jumper wires and the bridges between the plates.">[x] wires</button>
+          <button class="btn chk" data-set="cu" role="switch" aria-checked="true" data-tip="Colour the ridges like copper tape.">[x] copper colour</button>
+          <label class="rng" id="ex-row" data-tip="Pull the two plates apart to see both copper sides.">plates apart <input type="range" data-set="ex" min="0" max="1" step="0.02" value="0"></label>
+          <label class="rng" data-tip="See-through plastic, to look at copper on the far side.">opacity <input type="range" data-set="op" min="0.2" max="1" step="0.05" value="1"></label>
+        </div>
+        <div class="stage3d"><canvas id="cv"></canvas><div class="empty" id="v-empty">no results yet</div></div>
+        <div class="hint dim">drag = orbit | right-drag or shift-drag = pan | wheel = zoom</div>
+      </div>
+      <div class="pane" id="p-report" role="tabpanel">
+        <div id="summary"><div class="empty">no results yet</div></div>
+        <pre id="report"></pre>
+      </div>
+      <div class="pane" id="p-log" role="tabpanel">
+        <pre id="log"></pre>
+      </div>
+    </div>
+  </section>
+</main>
+
+<footer id="status" aria-live="polite"><span id="status-text">ready</span></footer>
+<div id="tip" role="tooltip" hidden></div>
+
+<script src="/static/viewer_core.js"></script>
+<script src="/static/app.js"></script>
+</body>
+</html>

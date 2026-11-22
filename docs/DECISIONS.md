@@ -62,3 +62,25 @@ To change one, add a new entry that says it replaces the old one.
     3. if keeping leaves pads unconnected, also route with nothing kept, and take the better result.
 
     Placement tries the original positions first and keeps them if everything connects.
+
+17. **The front end is a local web app, not a native toolkit (user's choice).** `tapetrace gui` runs
+    a standard-library server on 127.0.0.1 and opens it in a Chromium-family `--app` window, or in
+    the default browser.
+    - Why: it is the only option that isn't tied to a distribution and needs no bundled engine.
+      - PySide6 costs about 250 MB.
+      - pywebview needs WebKitGTK or Qt from the distro's packages.
+      - Electron and Tauri need a Node or Rust toolchain.
+    - The same page, built with `--export-static`, is the offline fallback for other operating
+      systems: settings, profile and command export, and viewing a results folder.
+    - It installs with `install.sh`: uv tool or venv, XDG paths, no root, `--uninstall`.
+    - A run is a CLI subprocess, so the app can't drift from the CLI, and cancel is a process kill.
+18. **App look (set by the user):**
+    - Background `#000000`; the only elements are text and outlines.
+    - Colours: `#13c813` green, `#c813c8` magenta, `#54ffc0` mint, `#ffffff` white, grey
+      `#6e6e6e` for anything not pressable, and `#ff4040` for errors (an addition the user approved
+      with the plan).
+    - A pressable element swaps green to magenta on hover, with a minimal ~100 ms colour change.
+    - Hover help on every tool and option.
+    - ASCII is preferred over symbols and icons.
+    - The 3D view keeps its own shading ("displays know best how to portray 3D objects").
+19. **License: GPL-3.0-or-later (user's choice).** The project is open source.

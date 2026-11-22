@@ -198,7 +198,9 @@ def _route_passes(su: Setup, cfg: Config, order: list[str], span, kept: dict, hi
     best = None
     traps: set[str] = set()
     escapes: set[str] = set()
-    for _ in range(cfg.route.passes):
+    from ..progress import emit
+    for k in range(cfg.route.passes):
+        emit("pass", f"routing pass {k + 1}/{cfg.route.passes}", k / cfg.route.passes)
         r = new_router(su, cfg, traps, escapes, kept, hints)
         results = {n: r.route_net(n) for n in order}
         score = _score(results)
@@ -251,7 +253,9 @@ def ripup(r: Router, results: dict, order: list[str], span, cfg: Config) -> dict
     """
     rc = cfg.route
     tried: set = set()
-    for _ in range(rc.ripup_rounds):
+    from ..progress import emit
+    for k in range(rc.ripup_rounds):
+        emit("ripup", f"rip-up round {k + 1}/{rc.ripup_rounds}", k / rc.ripup_rounds)
         progress = False
         for n in [m for m in order if results[m].unconnected]:
             if not results[n].unconnected:

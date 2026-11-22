@@ -26,7 +26,40 @@ on the component side.
 - Parts stay where the design put them if everything connects that way. Otherwise they are spread,
   but pin clusters keep their exact geometry, so DIPs, headers and Arduino shields still plug in.
 
-## Install and run
+## The app
+
+```sh
+./install.sh                 # Linux, any distribution, no root: CLI + app launcher entry + offline page
+tapetrace gui [board.kicad_pcb]
+./install.sh --uninstall     # removes exactly what it installed (--purge also deletes finished runs)
+```
+
+`install.sh` uses [uv](https://docs.astral.sh/uv/) when it is there (uv fetches its own Python), or
+`python3` 3.12+ with a virtual environment. If neither is there it offers to install uv, and only
+does so if you say yes.
+
+`tapetrace gui` is a local app.
+- **How it runs:** a small server on 127.0.0.1 (standard library only), shown in a frameless
+  window by any Chromium-family browser (`--app`), or in your default browser.
+  - Each launch has its own access token.
+  - Closing the window quits the app (`gui.idle_timeout_s`), unless a run is still going.
+  - `TAPETRACE_BROWSER` picks the browser.
+- **Settings:** every setting is listed with its unit, limits, default and help text on hover.
+  - Settings changed from their defaults are marked `*`.
+  - Profiles save and load as `.toml`, the same files `tapetrace convert -c` reads.
+  - `[copy command]` gives the matching `tapetrace convert … --set …` line.
+- **Runs:** each run shows its progress and can be cancelled.
+- **Results:** the board as designed, each plate's ridges and holes, the 3D preview, the report,
+  and downloads of every file or a zip.
+
+**Other systems:** `tapetrace gui --export-static tapetrace-offline.html` writes one
+self-contained page (install.sh puts one in `~/.local/share/tapetrace/`).
+- It works from a file, with no server and no network.
+- It edits settings and exports the profile or command line.
+- `[open results folder]` shows a finished `tapetrace convert` output folder.
+- The CLI itself runs anywhere Python 3.12+ does: `pip install .`.
+
+## Install and run (CLI)
 
 ```sh
 uv sync
@@ -93,7 +126,9 @@ says to bend the legs.
 
 Everything is a setting: nothing in the geometry or the router is hard-coded. Use
 `-c profile.toml` for a TOML file with the same sections, or `--set section.key=value`.
-Sections: `printer`, `process`, `copper`, `placement`, `route`, `text`, `output`.
+Sections: `printer`, `process`, `copper`, `placement`, `route`, `text`, `output`, and `gui`
+(the app only; it never changes an output and is left out of the report). `-c` also takes a
+`.json` file with the same shape.
 
 Physical defaults worth knowing:
 
@@ -142,6 +177,10 @@ Physical defaults worth knowing:
 Where work stands, known issues and what comes next: [docs/STATUS.md](docs/STATUS.md).
 Settled design choices: [docs/DECISIONS.md](docs/DECISIONS.md). To see every example board next to
 its output: `uv run python tools/gallery.py`, then open `out/gallery/index.html`.
+
+## License
+
+GPL-3.0-or-later, see [LICENSE](LICENSE).
 
 ## Tests
 

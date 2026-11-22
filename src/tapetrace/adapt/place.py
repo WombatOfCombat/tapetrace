@@ -171,6 +171,7 @@ def _move_tracks(board: Board, groups: list[Group], offs) -> None:
 
 def adapt_and_route(board: Board, cfg: Config):
     from ..drc import bed_fit
+    from ..progress import emit
     from ..route.router import make_routed
     groups = build_groups(board, cfg)
     pc = cfg.placement
@@ -197,8 +198,10 @@ def adapt_and_route(board: Board, cfg: Config):
         orig = copy.deepcopy(board)
         if not (strict or soft) or (soft and not _inside(orig, cfg)):
             orig.outline = None
+        emit("placement", "trying the original placement")
         lay, _ = make_routed(orig, quick, outline=orig.outline)
         if lay.stats["unrouted_pads"] == 0 and bed_fit(lay.outline, cfg)[0]:
+            emit("route", "final routing at the original placement")
             lay, extra = make_routed(orig, cfg, outline=orig.outline)
             if lay.stats["unrouted_pads"] == 0:
                 lay.notes += notes + ["parts kept where the design put them (everything connects)"]
@@ -220,6 +223,7 @@ def adapt_and_route(board: Board, cfg: Config):
                 notes.append(f"spacing x{s:.2f} no longer fits the original outline; stopped there")
                 break
             placed.outline = None          # soft: grow the board from here on
+        emit("placement", f"trying spacing x{s:.2f}", (s - 1) / max(pc.max_scale - 1, 1e-9))
         lay, _ = make_routed(placed, quick, outline=placed.outline)
         fits, _rot = bed_fit(lay.outline, cfg)
         if not fits:
@@ -246,6 +250,7 @@ def adapt_and_route(board: Board, cfg: Config):
     if soft and placed.outline is None:
         notes.append("original outline dropped: " + (f"at spacing x{s:.2f} " if s else "")
                      + "the parts no longer fit inside it")
+    emit("route", "final routing" + (f" at spacing x{s:.2f}" if s else " at the original placement"))
     lay, extra = make_routed(placed, cfg, outline=placed.outline)
     moved = sum(1 for dx, dy in offs if abs(dx) > 1e-6 or abs(dy) > 1e-6)
     where = (f"parts spread by x{s:.2f} about {'+'.join(groups[0].refs)} "

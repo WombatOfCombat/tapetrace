@@ -17,6 +17,7 @@ from .geom import kicad_to_print
 from .ingest.kicad import load_kicad
 from .layout import Layout
 from .model import Board
+from .progress import emit
 from .solid import Layers, build, mesh_checks, write_stl
 
 
@@ -215,18 +216,18 @@ def export(lay: Layout, cfg: Config, out_dir: str, extra: dict) -> dict:
         write_stl(solid, os.path.join(out_dir, "board.stl"))
     if cfg.output.svg:
         write_svg(os.path.join(out_dir, "copper_ridge_side.svg"),
-                  [(outline_p, 'fill="#d8d2c4" stroke="#8a8170" stroke-width="0.2"'),
-                   (ridges_p, 'fill="#c87533"'), (holes_p, 'fill="#ffffff"')],
+                  [(outline_p, 'data-layer="plate" fill="#d8d2c4" stroke="#8a8170" stroke-width="0.2"'),
+                   (ridges_p, 'data-layer="ridges" fill="#c87533"'), (holes_p, 'data-layer="holes" fill="#ffffff"')],
                   outline_p.bounds, title="tapetrace ridges (ridge side, as printed)")
         write_svg(os.path.join(out_dir, "copper_cut_template.svg"),
-                  [(ridges_p.difference(holes_p) if holes_p is not None else ridges_p, 'fill="#000000"')],
+                  [(ridges_p.difference(holes_p) if holes_p is not None else ridges_p, 'data-layer="cut" fill="#000000"')],
                   outline_p.bounds, title="tapetrace copper shapes 1:1 (ridge side) for a vinyl cutter")
         if guide is not None:
             # component side, readable: mirror back into the view frame
             gview = view_to_print(guide, cfg)
             write_svg(os.path.join(out_dir, "component_side_guide.svg"),
-                      [(view_to_print(outline_p, cfg), 'fill="#d8d2c4"'), (gview, 'fill="#6b6457"'),
-                       (view_to_print(holes_p, cfg) if holes_p is not None else None, 'fill="#ffffff"')],
+                      [(view_to_print(outline_p, cfg), 'data-layer="plate" fill="#d8d2c4"'), (gview, 'data-layer="engrave" fill="#6b6457"'),
+                       (view_to_print(holes_p, cfg) if holes_p is not None else None, 'data-layer="holes" fill="#ffffff"')],
                       view_to_print(outline_p, cfg).bounds, title="component side (parts go in here)")
     n_through = len(lay.holes)
     mesh = mesh_checks(solid, n_through)
@@ -236,6 +237,7 @@ def export(lay: Layout, cfg: Config, out_dir: str, extra: dict) -> dict:
 def _finish(lay: Layout, cfg: Config, out_dir: str, extra: dict, mesh: dict, parts, eng_bottom: bool,
             eng_top: bool, more: dict | None = None) -> dict:
     """Rule check, warnings, reports and preview (shared by one and two plates)."""
+    emit("check", "rule check and reports")
     rep = DRC.check(lay, cfg)
     fits, rot = DRC.bed_fit(lay.outline, cfg)
     x0, y0, x1, y1 = lay.outline.bounds
@@ -249,6 +251,7 @@ def _finish(lay: Layout, cfg: Config, out_dir: str, extra: dict, mesh: dict, par
     data = write_reports(out_dir, lay, cfg, rep, mesh, info) if cfg.output.report else {}
     if cfg.output.preview:
         from .export.preview import write_preview
+        emit("preview", "writing the 3D preview")
         write_preview(out_dir, parts, lay, cfg, data, eng_bottom, eng_top)
     return {"drc": rep, "mesh": mesh, **info}
 
@@ -265,6 +268,7 @@ def export_two(lay: Layout, cfg: Config, out_dir: str, extra: dict) -> dict:
     for layer, name in PLATES:
         pl = plate_layers(lay, cfg, layer, gv)
         plate_layer[name] = pl
+        emit("export", f"building the {name} plate")
         solids[name] = build(pl, cfg.base_h, cfg.ridge_h, cfg.text.depth,
                              cfg.process.rim_height if pl.rim is not None else 0.0)
     more = {}
@@ -287,17 +291,17 @@ def export_two(lay: Layout, cfg: Config, out_dir: str, extra: dict) -> dict:
         for layer, name in PLATES:
             pl = plate_layer[name]
             write_svg(os.path.join(out_dir, f"copper_{name}.svg"),
-                      [(pl.plate, 'fill="#d8d2c4" stroke="#8a8170" stroke-width="0.2"'),
-                       (pl.engrave_top, 'fill="#6b6457"'), (pl.ridges, 'fill="#c87533"'), (pl.holes, 'fill="#ffffff"')],
+                      [(pl.plate, 'data-layer="plate" fill="#d8d2c4" stroke="#8a8170" stroke-width="0.2"'),
+                       (pl.engrave_top, 'data-layer="engrave" fill="#6b6457"'), (pl.ridges, 'data-layer="ridges" fill="#c87533"'), (pl.holes, 'data-layer="holes" fill="#ffffff"')],
                       pl.plate.bounds, title=f"tapetrace {name} plate, ridge side up (as printed and taped)")
             if pl.ridges is not None:
                 cut = pl.ridges.difference(pl.holes) if pl.holes is not None else pl.ridges
-                write_svg(os.path.join(out_dir, f"copper_cut_template_{name}.svg"), [(cut, 'fill="#000000"')],
+                write_svg(os.path.join(out_dir, f"copper_cut_template_{name}.svg"), [(cut, 'data-layer="cut" fill="#000000"')],
                           pl.plate.bounds, title=f"tapetrace {name} plate copper shapes 1:1, for a vinyl cutter")
         top = plate_layer["top"]
         write_svg(os.path.join(out_dir, "component_side_guide.svg"),
-                  [(top.plate, 'fill="#d8d2c4"'), (top.ridges, 'fill="#e2b48c"'), (top.engrave_top, 'fill="#6b6457"'),
-                   (top.holes, 'fill="#ffffff"')], top.plate.bounds,
+                  [(top.plate, 'data-layer="plate" fill="#d8d2c4"'), (top.ridges, 'data-layer="ridges" fill="#e2b48c"'), (top.engrave_top, 'data-layer="engrave" fill="#6b6457"'),
+                   (top.holes, 'data-layer="holes" fill="#ffffff"')], top.plate.bounds,
                   title="component side (top plate): parts go in here")
     n_through = len(lay.holes)
     plates_mesh = {name: mesh_checks(sol, n_through) for name, sol in solids.items()}
@@ -317,6 +321,7 @@ def layout_for(board: Board, cfg: Config) -> tuple[Layout, dict]:
     if mode in ("as-is", "auto"):
         lay, extra = make_asis(board, cfg)
         if mode == "auto":
+            emit("check", "checking the design's own copper")
             pre = DRC.check(lay, cfg)
             if pre["ok"] and not any("ignored" in w for w in lay.warnings):
                 lay.notes.append("existing copper already meets the tape rules: used as designed")
@@ -338,9 +343,12 @@ def layout_for(board: Board, cfg: Config) -> tuple[Layout, dict]:
 
 
 def run(path: str, out_dir: str, cfg: Config) -> int:
+    emit("load", f"reading {os.path.basename(path)}")
     board = load_kicad(path, cfg.copper.arc_tolerance)
     lay, extra = layout_for(board, cfg)
+    emit("export", "building the printable plates")
     res = export(lay, cfg, out_dir, extra)
+    emit("done", "rules OK" if res["drc"]["ok"] else "rules NOT OK", 1.0)
     d = res["drc"]
     links = (f"{len(lay.bridges)} bridges, {len(lay.top_joints)} component-side joints"
              + (f", {len(lay.jumpers)} jumpers" if lay.jumpers else "")) if lay.sides == 2 else f"{len(lay.jumpers)} jumpers"
