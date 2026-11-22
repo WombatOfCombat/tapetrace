@@ -112,6 +112,8 @@ def _label_spot(court, pads, tw: float, th: float) -> tuple[float, float]:
 
 # ---- modes ----------------------------------------------------------------------------------------
 def make_asis(board: Board, cfg: Config) -> tuple[Layout, dict]:
+    if cfg.two_sided:
+        return make_asis_two(board, cfg)
     layer, problems = pick_layer(board, cfg)
     copper = asis_copper(board, cfg, layer)
     holes = holes_for(board, cfg)
@@ -126,9 +128,74 @@ def make_asis(board: Board, cfg: Config) -> tuple[Layout, dict]:
     return lay, {"layer": layer}
 
 
+def make_asis_two(board: Board, cfg: Config) -> tuple[Layout, dict]:
+    """Both copper layers as designed: F.Cu on the top plate, B.Cu on the bottom one, vias as bridges."""
+    from .geom import polyhole
+    from .layout import Bridge, Hole
+    problems = []
+    inner = sorted({t.layer for t in board.tracks if t.layer.endswith(".Cu") and t.layer not in ("F.Cu", "B.Cu")})
+    if inner:
+        problems.append(f"tracks on inner layers ignored ({', '.join(inner)}): two plates carry F.Cu and B.Cu only")
+    copper, copper_top = asis_copper(board, cfg, "B.Cu"), asis_copper(board, cfg, "F.Cu")
+    holes = holes_for(board, cfg)
+    bridges = []
+    for v in sorted(board.vias, key=lambda v: (v.x, v.y)):
+        net = v.net or "~via"
+        bridges.append(Bridge(net, v.x, v.y))
+        holes.append(Hole(v.x, v.y, polyhole(v.x, v.y, cfg.hole_d(v.drill), cfg.printer.hole_sides), f"bridge:{net}"))
+    outline = board.outline
+    notes = []
+    if outline is None:
+        outline = generated_outline(list(copper.values()) + list(copper_top.values()), cfg)
+        notes.append("board outline generated around the copper")
+    pad_net, pad_xy = pad_maps(board)
+    lay = Layout(board=board, mode="as-is", outline=outline, copper=copper, holes=holes,
+                 pad_net=pad_net, pad_xy=pad_xy, warnings=list(board.warnings) + problems, notes=notes,
+                 sides=2, copper_top=copper_top, bridges=bridges)
+    lay.top_joints = asis_top_joints(board, lay)
+    lay.stats = {"bridges": len(bridges), "top_joints": len(lay.top_joints)}
+    return lay, {"layer": "F.Cu + B.Cu"}
+
+
+def asis_top_joints(board: Board, lay: Layout) -> list[str]:
+    """Through-hole pads whose top-plate copper runs on to another pad or a bridge."""
+    from shapely.geometry import Point
+
+    from .geom import as_polys
+    pts = [(lab, Point(xy)) for lab, xy in lay.pad_xy.items()] + [("~b", Point(b.x, b.y)) for b in lay.bridges]
+    out = []
+    for c, p in board.pads():
+        if p.kind != "tht":
+            continue
+        lab = pad_label(c.ref, p.key)
+        g = lay.copper_top.get(lay.pad_net.get(lab, ""))
+        if g is None:
+            continue
+        pt = Point(p.x, p.y)
+        isl = next((i for i in as_polys(g) if i.buffer(1e-3).contains(pt)), None)
+        if isl is not None and any(o != lab and isl.buffer(1e-3).contains(q) for o, q in pts):
+            out.append(lab)
+    return sorted(out)
+
+
+def _thickness_warnings(lay: Layout, cfg: Config) -> None:
+    total = cfg.total_h
+    if total > cfg.process.lead_length - cfg.process.min_protrusion + 1e-9:
+        msg = (f"board is {total:g} mm thick at the pads; leads of {cfg.process.lead_length:g} mm "
+               f"stick out less than {cfg.process.min_protrusion:g} mm")
+        if cfg.two_sided:
+            msg += " (use long-tail headers / machined sockets, or lower process.raise_height)"
+        lay.warnings.append(msg)
+    if cfg.two_sided and total > cfg.process.max_thickness + 1e-9:
+        lay.warnings.append(f"the glued plates are {total:g} mm thick, more than process.max_thickness "
+                            f"{cfg.process.max_thickness:g} mm")
+
+
 def export(lay: Layout, cfg: Config, out_dir: str, extra: dict) -> dict:
+    if lay.sides == 2:
+        return export_two(lay, cfg, out_dir, extra)
     os.makedirs(out_dir, exist_ok=True)
-    to_p = lambda g: kicad_to_print(g, cfg.process.component_side)  # noqa: E731
+    to_p = lambda g: kicad_to_print(g, cfg.process.component_side)
     outline_p = to_p(lay.outline)
     cu = unary_union(list(lay.copper.values())) if lay.copper else None
     # jumper pads are part of the copper already; clip ridges to the board
@@ -163,23 +230,84 @@ def export(lay: Layout, cfg: Config, out_dir: str, extra: dict) -> dict:
                       view_to_print(outline_p, cfg).bounds, title="component side (parts go in here)")
     n_through = len(lay.holes)
     mesh = mesh_checks(solid, n_through)
+    return _finish(lay, cfg, out_dir, extra, mesh, [(solid, 0.0)], layers.engrave_bottom is not None, False)
+
+
+def _finish(lay: Layout, cfg: Config, out_dir: str, extra: dict, mesh: dict, parts, eng_bottom: bool,
+            eng_top: bool, more: dict | None = None) -> dict:
+    """Rule check, warnings, reports and preview (shared by one and two plates)."""
     rep = DRC.check(lay, cfg)
     fits, rot = DRC.bed_fit(lay.outline, cfg)
     x0, y0, x1, y1 = lay.outline.bounds
-    total = cfg.base_h + cfg.ridge_h
-    if total > cfg.process.lead_length - cfg.process.min_protrusion + 1e-9:
-        lay.warnings.append(f"board is {total:g} mm thick at the pads; leads of {cfg.process.lead_length:g} mm "
-                            f"stick out less than {cfg.process.min_protrusion:g} mm")
+    _thickness_warnings(lay, cfg)
     lay.notes.extend(cfg.rounding_notes())
     if not fits:
         lay.warnings.append(f"board {x1 - x0:.1f} x {y1 - y0:.1f} mm does not fit the "
                             f"{cfg.printer.bed_x:g} x {cfg.printer.bed_y:g} mm bed")
-    info = {**extra, "board_size": [round(x1 - x0, 2), round(y1 - y0, 2)], "fits_bed": fits, "bed_rotate": rot}
+    info = {**extra, "board_size": [round(x1 - x0, 2), round(y1 - y0, 2)], "fits_bed": fits, "bed_rotate": rot,
+            **(more or {})}
     data = write_reports(out_dir, lay, cfg, rep, mesh, info) if cfg.output.report else {}
     if cfg.output.preview:
         from .export.preview import write_preview
-        write_preview(out_dir, solid, lay, cfg, layers, data)
+        write_preview(out_dir, parts, lay, cfg, data, eng_bottom, eng_top)
     return {"drc": rep, "mesh": mesh, **info}
+
+
+def export_two(lay: Layout, cfg: Config, out_dir: str, extra: dict) -> dict:
+    """Two plates: plate_top.stl, plate_bottom.stl (+ plates_bed.stl), SVGs per plate, reports."""
+    from manifold3d import Manifold
+
+    from .plates import PLATES, bed_layout, place_dowels, plate_layers
+    os.makedirs(out_dir, exist_ok=True)
+    lay.holes = [h for h in lay.holes if not h.label.startswith("dowel:")] + place_dowels(lay, cfg)
+    gv = guide_view(lay.board, cfg, lay.outline) if cfg.text.guide else None
+    solids, plate_layer = {}, {}
+    for layer, name in PLATES:
+        pl = plate_layers(lay, cfg, layer, gv)
+        plate_layer[name] = pl
+        solids[name] = build(pl, cfg.base_h, cfg.ridge_h, cfg.text.depth,
+                             cfg.process.rim_height if pl.rim is not None else 0.0)
+    more = {}
+    if cfg.output.stl:
+        for name, sol in solids.items():
+            write_stl(sol, os.path.join(out_dir, f"plate_{name}.stl"))
+        boxes = [solids[n].bounding_box() for n in ("top", "bottom")]
+        sizes = [(b[3] - b[0], b[4] - b[1]) for b in boxes]
+        offs = bed_layout(sizes, cfg)
+        if offs is not None:
+            both = Manifold()
+            for b, (dx, dy), n in zip(boxes, offs, ("top", "bottom")):
+                both = both + solids[n].translate((dx - b[0], dy - b[1], 0))
+            write_stl(both, os.path.join(out_dir, "plates_bed.stl"))
+        else:
+            lay.notes.append("the two plates do not fit the bed together: print plate_top.stl and "
+                             "plate_bottom.stl one at a time")
+        more["plates_on_one_bed"] = offs is not None
+    if cfg.output.svg:
+        for layer, name in PLATES:
+            pl = plate_layer[name]
+            write_svg(os.path.join(out_dir, f"copper_{name}.svg"),
+                      [(pl.plate, 'fill="#d8d2c4" stroke="#8a8170" stroke-width="0.2"'),
+                       (pl.engrave_top, 'fill="#6b6457"'), (pl.ridges, 'fill="#c87533"'), (pl.holes, 'fill="#ffffff"')],
+                      pl.plate.bounds, title=f"tapetrace {name} plate, ridge side up (as printed and taped)")
+            if pl.ridges is not None:
+                cut = pl.ridges.difference(pl.holes) if pl.holes is not None else pl.ridges
+                write_svg(os.path.join(out_dir, f"copper_cut_template_{name}.svg"), [(cut, 'fill="#000000"')],
+                          pl.plate.bounds, title=f"tapetrace {name} plate copper shapes 1:1, for a vinyl cutter")
+        top = plate_layer["top"]
+        write_svg(os.path.join(out_dir, "component_side_guide.svg"),
+                  [(top.plate, 'fill="#d8d2c4"'), (top.ridges, 'fill="#e2b48c"'), (top.engrave_top, 'fill="#6b6457"'),
+                   (top.holes, 'fill="#ffffff"')], top.plate.bounds,
+                  title="component side (top plate): parts go in here")
+    n_through = len(lay.holes)
+    plates_mesh = {name: mesh_checks(sol, n_through) for name, sol in solids.items()}
+    mesh = {"watertight": all(m["watertight"] for m in plates_mesh.values()),
+            "genus": plates_mesh["bottom"]["genus"], "expected_genus": n_through,
+            "size": plates_mesh["bottom"]["size"], "plates": plates_mesh,
+            "total_thickness": round(cfg.total_h, 3)}
+    # preview: assembled, top plate as printed, bottom plate turned over underneath it
+    parts = [(solids["top"], 1.0), (solids["bottom"].rotate((0, 180, 0)), -1.0)]
+    return _finish(lay, cfg, out_dir, extra, mesh, parts, False, True, more)
 
 
 def layout_for(board: Board, cfg: Config) -> tuple[Layout, dict]:
@@ -214,9 +342,12 @@ def run(path: str, out_dir: str, cfg: Config) -> int:
     lay, extra = layout_for(board, cfg)
     res = export(lay, cfg, out_dir, extra)
     d = res["drc"]
+    links = (f"{len(lay.bridges)} bridges, {len(lay.top_joints)} component-side joints"
+             + (f", {len(lay.jumpers)} jumpers" if lay.jumpers else "")) if lay.sides == 2 else f"{len(lay.jumpers)} jumpers"
     print(f"{lay.mode}: {res['board_size'][0]:.1f} x {res['board_size'][1]:.1f} mm, "
-          f"{len(lay.jumpers)} jumpers, rules {'OK' if d['ok'] else 'NOT OK'} ({d['summary']})")
-    print(f"wrote {out_dir}/board.stl, report.md" + (", preview/viewer.html" if cfg.output.preview else ""))
+          f"{links}, rules {'OK' if d['ok'] else 'NOT OK'} ({d['summary']})")
+    stl = "plate_top.stl, plate_bottom.stl" if lay.sides == 2 else "board.stl"
+    print(f"wrote {out_dir}/{stl}, report.md" + (", preview/viewer.html" if cfg.output.preview else ""))
     for w in lay.warnings:
         print("warning:", w)
     return 0 if d["ok"] else 2

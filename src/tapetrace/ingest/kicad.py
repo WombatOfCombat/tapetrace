@@ -169,7 +169,7 @@ def _parse_footprint(fp, nets: dict[str, str], tol: float, board: Board, edge_li
     comp = Component(ref=ref or "?", footprint=str(fp[1]), x=x, y=y, angle=a, side=side, value=value,
                      smd="smd" in attrs)
 
-    court_lines, court_polys, fab = [], [], []
+    court_lines, court_polys, fab, fab_lines = [], [], [], []
     for g in fp[1:]:
         h = S.head(g)
         if not h or not h.startswith("fp_") or h == "fp_text":
@@ -186,6 +186,7 @@ def _parse_footprint(fp, nets: dict[str, str], tol: float, board: Board, edge_li
                     court_lines.append(LineString(pl))
         elif lay.endswith("Fab"):
             fab.extend(pt for pl in lines for pt in pl)
+            fab_lines.extend(pl for pl in lines if len(pl) > 1)
 
     for pad in S.children(fp, "pad"):
         num = str(pad[1])
@@ -235,7 +236,18 @@ def _parse_footprint(fp, nets: dict[str, str], tol: float, board: Board, edge_li
             hull = MultiPoint(pts).convex_hull
             court = hull.buffer(max(max(p.size) for p in comp.pads) / 2 if comp.pads else 0.5)
     comp.courtyard_local = court
+    comp.body_local = _body(fab_lines)
+    comp.mark_covered()
     return comp
+
+
+def _body(lines) -> object | None:
+    """Closed faces of the Fab drawing = the part body (None when nothing closes)."""
+    from shapely.ops import polygonize
+    if not lines:
+        return None
+    faces = [f for f in polygonize(unary_union([LineString(pl) for pl in lines])) if f.area > 0.05]
+    return unary_union(faces) if faces else None
 
 
 def load_kicad(path: str | Path, tol: float = 0.02) -> Board:

@@ -130,9 +130,43 @@ def apply(board: Board, groups: list[Group], offs, keep_outline: bool) -> Board:
         for c in g.comps:
             oc = out.component(c.ref)
             oc.place(x=oc.x + dx, y=oc.y + dy)
+    _move_tracks(out, groups, offs)
     if not keep_outline:
         out.outline = None
     return out
+
+
+def _move_tracks(board: Board, groups: list[Group], offs) -> None:
+    """Tracks and vias move with the parts they join when all those parts moved the same way;
+    the rest no longer line up and are dropped (the router re-routes those connections)."""
+    from shapely.geometry import Point
+
+    def offset_for(points):
+        seen = set()
+        for x, y in (points[0], points[-1]):
+            pt = Point(x, y)
+            hit = [o for g, o in zip(groups, offs) if g.shape.covers(pt)]
+            if not hit:
+                return None
+            seen.update((round(dx, 9), round(dy, 9)) for dx, dy in hit)
+        return next(iter(seen)) if len(seen) == 1 else None
+
+    tracks = []
+    for t in board.tracks:
+        o = offset_for(t.points) if t.points else None
+        if o is not None:
+            t.points = [(x + o[0], y + o[1]) for x, y in t.points]
+            tracks.append(t)
+    board.tracks = tracks
+    vias = []
+    for v in board.vias:
+        o = offset_for([(v.x, v.y)])
+        if o is not None:
+            v.x, v.y = v.x + o[0], v.y + o[1]
+            vias.append(v)
+    board.vias = vias
+    if board.tracks != tracks or any(abs(dx) > 1e-9 or abs(dy) > 1e-9 for dx, dy in offs):
+        board.zones = []
 
 
 def adapt_and_route(board: Board, cfg: Config):
@@ -158,6 +192,25 @@ def adapt_and_route(board: Board, cfg: Config):
     quick.route.passes = min(cfg.route.passes, 2)
     quick.route.ripup_rounds = min(cfg.route.ripup_rounds, 1)
     tried, best = [], None
+    if pc.try_original_first:
+        # the design's own placement first: if it routes completely, nothing moves at all
+        orig = copy.deepcopy(board)
+        if not (strict or soft) or (soft and not _inside(orig, cfg)):
+            orig.outline = None
+        lay, _ = make_routed(orig, quick, outline=orig.outline)
+        if lay.stats["unrouted_pads"] == 0 and bed_fit(lay.outline, cfg)[0]:
+            lay, extra = make_routed(orig, cfg, outline=orig.outline)
+            if lay.stats["unrouted_pads"] == 0:
+                lay.notes += notes + ["parts kept where the design put them (everything connects)"]
+                lay.stats["scale"] = 1.0
+                lay.stats["groups"] = [g.refs for g in groups]
+                return lay, extra
+        x0, y0, x1, y1 = lay.outline.bounds
+        if bed_fit(lay.outline, cfg)[0]:
+            score = (lay.stats["unrouted_pads"], lay.stats["jumpers"] + lay.stats.get("bridges", 0),
+                     round((x1 - x0) * (y1 - y0)))
+            tried.append(("as designed", score[:2]))
+            best = (score, None, [(0.0, 0.0)] * len(groups), orig)
     s, stall = s0, 0
     while s <= pc.max_scale + 1e-9:
         offs = placement_offsets(groups, cfg, s)
@@ -173,7 +226,8 @@ def adapt_and_route(board: Board, cfg: Config):
             notes.append(f"spacing x{s:.2f} would not fit the bed; stopped there")
             break
         x0, y0, x1, y1 = lay.outline.bounds
-        score = (lay.stats["unrouted_pads"], lay.stats["jumpers"], round((x1 - x0) * (y1 - y0)))
+        score = (lay.stats["unrouted_pads"], lay.stats["jumpers"] + lay.stats.get("bridges", 0),
+                 round((x1 - x0) * (y1 - y0)))
         tried.append((round(s, 3), score[:2]))
         if best is None or score < best[0]:
             best, stall = (score, s, offs, placed), 0
@@ -190,14 +244,16 @@ def adapt_and_route(board: Board, cfg: Config):
         return lay, extra
     score, s, offs, placed = best
     if soft and placed.outline is None:
-        notes.append(f"original outline dropped: at spacing x{s:.2f} the parts no longer fit inside it")
+        notes.append("original outline dropped: " + (f"at spacing x{s:.2f} " if s else "")
+                     + "the parts no longer fit inside it")
     lay, extra = make_routed(placed, cfg, outline=placed.outline)
     moved = sum(1 for dx, dy in offs if abs(dx) > 1e-6 or abs(dy) > 1e-6)
-    lay.notes += notes + [f"parts spread by x{s:.2f} about {'+'.join(groups[0].refs)} "
-                          f"({moved} of {len(groups)} groups moved, pin 1 snapped to {pc.snap:g} mm)",
-                          "spacings tried (scale: unrouted, jumpers): " +
+    where = (f"parts spread by x{s:.2f} about {'+'.join(groups[0].refs)} "
+             f"({moved} of {len(groups)} groups moved, pin 1 snapped to {pc.snap:g} mm)" if s is not None
+             else "parts kept where the design put them (no spreading did better)")
+    lay.notes += notes + [where, "spacings tried (scale: unrouted, jumpers + bridges): " +
                           ", ".join(f"{a}: {b[0]}, {b[1]}" for a, b in tried)]
-    lay.stats["scale"] = round(s, 3)
+    lay.stats["scale"] = round(s, 3) if s is not None else 1.0
     lay.stats["groups"] = [g.refs for g in groups]
     return lay, extra
 

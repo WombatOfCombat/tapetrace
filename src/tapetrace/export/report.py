@@ -64,6 +64,9 @@ def write_reports(out_dir: str, lay: Layout, cfg: Config, drc: dict, mesh: dict,
         "drc": drc,
         "jumpers": [{"net": j.net, "from": [round(v, 2) for v in j.a], "to": [round(v, 2) for v in j.b],
                      "length": round(j.length, 2)} for j in lay.jumpers],
+        "bridges": [{"net": b.net, "at": [round(b.x, 2), round(b.y, 2)]} for b in lay.bridges],
+        "top_joints": lay.top_joints,
+        "kept_nets": lay.kept_nets,
         "continuity": cont,
         "bodge_wires": wires,
         "warnings": lay.warnings,
@@ -79,12 +82,24 @@ def write_reports(out_dir: str, lay: Layout, cfg: Config, drc: dict, mesh: dict,
     L.append(f"- board: {extra['board_size'][0]:.1f} × {extra['board_size'][1]:.1f} mm, "
              + ("fits the bed" + (" turned 90°" if extra.get("bed_rotate") else "") if extra.get("fits_bed")
                 else "**does not fit the bed**"))
-    L.append(f"- heights: plate {cfg.base_h:g} + ridge {cfg.ridge_h:g} = {cfg.base_h + cfg.ridge_h:g} mm at pads")
+    if lay.sides == 2:
+        L.append(f"- two plates, each base {cfg.base_h:g} + ridge {cfg.ridge_h:g} = {cfg.plate_h:g} mm; "
+                 f"glued: {cfg.total_h:g} mm at the pads (limit {cfg.process.max_thickness:g})")
+    else:
+        L.append(f"- heights: plate {cfg.base_h:g} + ridge {cfg.ridge_h:g} = {cfg.base_h + cfg.ridge_h:g} mm at pads")
     L.append(f"- ridges: trace {cfg.copper.trace_width:g} mm, gap ≥ {cfg.printer.min_gap:g} mm "
-             f"(preferred {cfg.copper.clearance:g}), holes = drill + {cfg.printer.hole_compensation:g} mm")
+             f"(preferred {cfg.copper.clearance:g}), holes = drill + {cfg.printer.hole_compensation:g} mm"
+             + (f"; top-plate holes without a pad there + {cfg.process.align_tolerance:g} mm (plate alignment)"
+                if lay.sides == 2 else ""))
     L.append(f"- mesh: {'watertight' if mesh.get('watertight') else 'NOT watertight'}, "
              f"{mesh.get('genus')} through-holes, {mesh.get('size')} mm")
     L.append(f"- rule check: {'**pass**' if drc['ok'] else '**problems**'} — {drc['summary']}")
+    if lay.sides == 2:
+        L.append(f"- bridges: {len(lay.bridges)} (wire through a hole, soldered on both plates); "
+                 f"component-side joints: {len(lay.top_joints)}")
+    if lay.kept_nets or lay.stats.get("nets_partly_kept"):
+        L.append(f"- design's own tracks: {len(lay.kept_nets)} nets kept whole, "
+                 f"{lay.stats.get('nets_partly_kept', 0)} partly")
     if lay.jumpers:
         L.append(f"- jumpers: {len(lay.jumpers)} (insulated wire on the component side)")
     L.append("")
@@ -109,6 +124,16 @@ def write_reports(out_dir: str, lay: Layout, cfg: Config, drc: dict, mesh: dict,
         for i, j in enumerate(lay.jumpers, 1):
             L.append(f"| J{i} | {j.net} | {j.a[0]:.2f}, {j.a[1]:.2f} | {j.b[0]:.2f}, {j.b[1]:.2f} | {j.length:.2f} |")
         L.append("")
+    if lay.bridges:
+        L += ["## Bridges", "", "Push a stiff wire (a lead offcut) through each bridge hole, solder it to the tape "
+              "on both plates and trim it. KiCad coordinates, mm.", "", "| # | net | at |", "|---|---|---|"]
+        for i, b in enumerate(lay.bridges, 1):
+            L.append(f"| B{i} | {b.net} | {b.x:.2f}, {b.y:.2f} |")
+        L.append("")
+    if lay.top_joints:
+        L += ["## Component-side joints", "",
+              "Solder these pins on the top plate as well (the pin is outside the part's body there):", "",
+              ", ".join(lay.top_joints), ""]
     if wires:
         L += ["## Wires to add by hand", "",
               "The router could not reach these pads. Join them with insulated wire: solder each end "
@@ -124,6 +149,23 @@ def write_reports(out_dir: str, lay: Layout, cfg: Config, drc: dict, mesh: dict,
               f"{cont['no_beep_total']}):", ""]
     for a, b, d in cont["no_beep"]:
         L.append(f"- {a} ↔ {b} ({d} mm)")
+    if lay.sides == 2:
+        L += ["", "## Assembly (two plates)", "",
+              "1. Print plate_top.stl and plate_bottom.stl ridges up (or plates_bed.stl, both at once), no supports. "
+              "PETG takes soldering heat better than PLA.",
+              "2. Tape each plate on its own: lay copper tape over the ridges, press it down, cut along every "
+              "ridge top edge, peel the waste.",
+              "3. Poke each hole through the tape from the ridge side.",
+              "4. Push dowels (1.75 mm filament) into the corner holes of the bottom plate, put glue on its flat "
+              "face, press the top plate on (flat faces together, TOP and BOTTOM labels outwards), let it set, "
+              "trim the dowels.",
+              "5. Insert parts from the top plate. Solder every pin on the bottom plate, and the listed "
+              "component-side joints on the top plate too.",
+              "6. Fit the bridges (wire through, solder both sides), add any hand wires, then run the continuity "
+              "checklist."]
+        with open(f"{out_dir}/report.md", "w") as f:
+            f.write("\n".join(L) + "\n")
+        return data
     L += ["", "## Assembly", "",
           "1. Print ridges up (as exported), no supports. PETG takes soldering heat better than PLA.",
           "2. Lay copper tape over the ridges, press it down, cut along every ridge top edge "

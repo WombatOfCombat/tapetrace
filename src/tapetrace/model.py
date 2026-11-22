@@ -39,6 +39,7 @@ class Pad:
     layers: tuple[str, ...] = ()
     local_poly: BaseGeometry | None = None     # exact copper shape in the pad frame (as-is mode)
     key: str = ""                              # unique within the part (number, or number#k if repeated)
+    covered: bool = True                       # under the part body (Fab outline); True when unknown
     # filled in by Component.place()
     x: float = 0.0
     y: float = 0.0
@@ -68,6 +69,7 @@ class Component:
     side: Literal["F", "B"]
     pads: list[Pad] = field(default_factory=list)
     courtyard_local: BaseGeometry | None = None   # in the footprint frame
+    body_local: BaseGeometry | None = None        # closed Fab outline (part body), footprint frame
     value: str = ""
     virtual: bool = False         # e.g. jumper wires created by the router
     smd: bool = False
@@ -105,6 +107,20 @@ class Component:
     @property
     def courtyard(self) -> BaseGeometry | None:
         return self.to_board(self.courtyard_local) if self.courtyard_local is not None else None
+
+    @property
+    def body(self) -> BaseGeometry | None:
+        return self.to_board(self.body_local) if self.body_local is not None else None
+
+    def mark_covered(self) -> None:
+        """A pad is exposed (can be soldered on the body side) when its hole lies outside the body."""
+        from shapely.geometry import Point
+        for p in self.pads:
+            if self.body_local is None:
+                p.covered = True
+                continue
+            ox, oy = rot(*p.drill_offset, p.rel_angle)
+            p.covered = bool(self.body_local.buffer(1e-3).contains(Point(p.lx + ox, p.ly + oy)))
 
     @property
     def tht_pads(self) -> list[Pad]:

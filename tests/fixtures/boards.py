@@ -16,6 +16,7 @@ class FP:
     pads: list = field(default_factory=list)   # (num, lx, ly, drill, size, net)
     court: tuple | None = None                 # (x0, y0, x1, y1) local
     side: str = "F"
+    fab: tuple | None = None                   # body outline (x0, y0, x1, y1) local, on the Fab layer
 
 
 def _q(s: str) -> str:
@@ -32,6 +33,10 @@ def fp_text(f: FP) -> str:
         x0, y0, x1, y1 = f.court
         out.append(f'\t\t(fp_rect (start {x0:g} {y0:g}) (end {x1:g} {y1:g}) (stroke (width 0.05) (type solid)) '
                    f'(fill no) (layer "{f.side}.CrtYd"))')
+    if f.fab:
+        x0, y0, x1, y1 = f.fab
+        out.append(f'\t\t(fp_rect (start {x0:g} {y0:g}) (end {x1:g} {y1:g}) (stroke (width 0.1) (type solid)) '
+                   f'(fill no) (layer "{f.side}.Fab"))')
     for num, lx, ly, drill, size, net in f.pads:
         shape = "rect" if str(num) == "1" else "circle"
         net_s = f" (net {_q(net)})" if net else ""
@@ -41,12 +46,20 @@ def fp_text(f: FP) -> str:
     return "\n".join(out)
 
 
-def board_text(fps: list[FP], outline: tuple | None = None) -> str:
+def board_text(fps: list[FP], outline: tuple | None = None, tracks=(), vias=()) -> str:
+    """tracks: (net, layer, width, [(x, y), ...]); vias: (x, y, size, drill, net)."""
     out = ["(kicad_pcb", "\t(version 20260206)", '\t(generator "tapetrace-tests")',
            '\t(layers (0 "F.Cu" signal) (2 "B.Cu" signal) (25 "Edge.Cuts" user))']
     nets = sorted({p[5] for f in fps for p in f.pads if p[5]})
     out += [f"\t(net {_q(n)})" for n in nets]
     out += [fp_text(f) for f in fps]
+    for net, layer, width, pts in tracks:
+        for (x0, y0), (x1, y1) in zip(pts, pts[1:]):
+            out.append(f'\t(segment (start {x0:g} {y0:g}) (end {x1:g} {y1:g}) (width {width:g}) '
+                       f'(layer {_q(layer)}) (net {_q(net)}))')
+    for x, y, size, drill, net in vias:
+        out.append(f'\t(via (at {x:g} {y:g}) (size {size:g}) (drill {drill:g}) (layers "F.Cu" "B.Cu") '
+                   f'(net {_q(net)}))')
     if outline:
         x0, y0, x1, y1 = outline
         out.append(f'\t(gr_rect (start {x0:g} {y0:g}) (end {x1:g} {y1:g}) (stroke (width 0.1) (type solid)) '
@@ -69,7 +82,8 @@ def header(ref, x, y, nets, rows=1, angle=0.0, drill=1.0, lib="Connector_PinHead
     xs = [p[1] for p in pads]
     ys = [p[2] for p in pads]
     court = (min(xs) - 1.5, min(ys) - 1.5, max(xs) + 1.5, max(ys) + 1.5)
-    return FP(ref, f"{lib}_{rows}x{n // rows:02d}", x, y, angle, pads, court)
+    fab = (min(xs) - 1.27, min(ys) - 1.27, max(xs) + 1.27, max(ys) + 1.27)   # plastic body over every pin
+    return FP(ref, f"{lib}_{rows}x{n // rows:02d}", x, y, angle, pads, court, fab=fab)
 
 
 def dip(ref, x, y, nets, angle=0.0, row=7.62):
@@ -82,12 +96,13 @@ def dip(ref, x, y, nets, angle=0.0, row=7.62):
         else:
             lx, ly = row, (n - 1 - i) * P
         pads.append((i + 1, lx, ly, 0.8, 1.6, net))
-    return FP(ref, f"Package_DIP:DIP-{n}_W7.62mm", x, y, angle, pads, (-1.5, -1.5, row + 1.5, (half - 1) * P + 1.5))
+    return FP(ref, f"Package_DIP:DIP-{n}_W7.62mm", x, y, angle, pads, (-1.5, -1.5, row + 1.5, (half - 1) * P + 1.5),
+              fab=(0.635, -1.27, row - 0.635, (half - 1) * P + 1.27))      # legs stick out of the body
 
 
-def two_pin(ref, x, y, a, b, pitch=10.16, angle=0.0, lib="Resistor_THT:R_Axial"):
-    return FP(ref, lib, x, y, angle, [(1, 0, 0, 0.8, 1.6, a), (2, pitch, 0, 0.8, 1.6, b)],
-              (-1.2, -1.5, pitch + 1.2, 1.5))
+def two_pin(ref, x, y, a, b, pitch=10.16, angle=0.0, lib="Resistor_THT:R_Axial", size=1.6):
+    return FP(ref, lib, x, y, angle, [(1, 0, 0, 0.8, size, a), (2, pitch, 0, 0.8, size, b)],
+              (-1.2, -1.5, pitch + 1.2, 1.5), fab=(pitch / 2 - 3.15, -1.25, pitch / 2 + 3.15, 1.25))
 
 
 def nano(ref, x, y, nets_left, nets_right, angle=0.0):
@@ -97,7 +112,8 @@ def nano(ref, x, y, nets_left, nets_right, angle=0.0):
         pads.append((i + 1, 0.0, i * P, 1.0, 1.7, net))
     for i, net in enumerate(nets_right):
         pads.append((16 + i, 15.24, (14 - i) * P, 1.0, 1.7, net))
-    return FP(ref, "Module:Arduino_Nano", x, y, angle, pads, (-1.5, -2.5, 16.74, 14 * P + 2.5))
+    return FP(ref, "Module:Arduino_Nano", x, y, angle, pads, (-1.5, -2.5, 16.74, 14 * P + 2.5),
+              fab=(-1.27, -2.0, 16.51, 14 * P + 2.0))
 
 
 # ---- boards -----------------------------------------------------------------------------------------
@@ -142,6 +158,26 @@ def nano_carrier() -> str:
                 (-3, -2, 3, 7)),
              header("J1", 10, 50, ["5V", "GND", "D3", "A1"])]
     return board_text(parts, (0, 0, 100, 70))
+
+
+def tracked_board(clean: bool = False) -> str:
+    """A routed two-layer board with tape-width tracks. Not clean: net C is drawn across net B."""
+    tb = FP("J1", "TerminalBlock:TB_1x03_P5.08mm", 10, 10, 0,
+            [(1, 0, 0, 1.0, 2.6, "A"), (2, 0, 5.08, 1.0, 2.6, "B"), (3, 0, 10.16, 1.0, 2.6, "C")],
+            (-3, -3, 3, 13.16), fab=(-2.8, -2.8, 2.8, 12.96))
+    parts = [tb, two_pin("R1", 30, 10, "A", "X", size=2.4), two_pin("R2", 30, 20, "B", "Y", size=2.4),
+             two_pin("R3", 30, 30, "C", "Y", size=2.4)]
+    c_path = [(10, 20.16), (10, 26), (14, 30), (30, 30)] if clean else [(10, 20.16), (19, 20.16), (19, 30), (30, 30)]
+    tracks = [("A", "B.Cu", 1.7, [(10, 10), (30, 10)]),
+              ("B", "B.Cu", 1.7, [(10, 15.08), (16, 15.08), (21, 20), (30, 20)]),
+              ("C", "B.Cu", 1.7, c_path),
+              ("Y", "B.Cu", 1.7, [(40.16, 20), (48, 20)]),
+              ("Y", "F.Cu", 1.7, [(48, 20), (48, 30), (40.16, 30)])]
+    return board_text(parts, (0, 0, 60, 40), tracks, [(48, 20, 2.4, 0.8, "Y")])
+
+
+def tracked_clean_board() -> str:
+    return tracked_board(clean=True)
 
 
 UNO_TOP_10 = ["SCL", "SDA", "AREF", "GND", "D13", "D12", "D11", "D10", "D9", "D8"]

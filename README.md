@@ -1,13 +1,30 @@
 # tapetrace
 
-Turn a KiCad board into a 3D-printable plate with raised ridges for the copper-tape method:
-print it, lay copper tape over the ridges, cut along the ridge edges, poke the holes through,
-insert through-hole parts from the flat side and solder on the tape.
+Turn a KiCad board into 3D-printable plates with raised ridges for the copper-tape method.
 
-The ridges are tape-friendly by default (1.7 mm traces, ≥ 0.6 mm gaps). tapetrace re-spaces the
-parts and re-routes the board on one layer. Pin clusters keep their exact geometry, so DIPs,
-headers and Arduino shields still plug in. Crossings the circuit forces become insulated jumper
-wires on the component side.
+The default makes a **two-sided board out of two plates**:
+1. Print both plates ridges up, with a 1 mm solid base each and no supports.
+2. Tape and cut each plate on its own.
+3. Glue them flat face to flat face, with filament dowels for alignment.
+4. Insert through-hole parts from the top plate and solder.
+
+Copper changes sides in two ways:
+- **Bridges:** a wire through a hole, soldered on both plates.
+- **Component-side joints:** a pin soldered on the top plate too. This is only done on pins the
+  part body doesn't cover, read from KiCad's Fab outline. Covered pins (headers, sockets, LEDs)
+  use bridges instead.
+
+Both cost work, so the router avoids them when it can.
+
+`process.sides=1` gives the original single plate, where crossings become insulated jumper wires
+on the component side.
+
+**The design's own tracks come first.**
+- If the board already meets the tape rules (1.7 mm traces, ≥ 0.6 mm gaps), it is used as designed.
+- Otherwise every track that still works once widened is kept.
+- Only the rest is re-routed, along the original paths where they fit.
+- Parts stay where the design put them if everything connects that way. Otherwise they are spread,
+  but pin clusters keep their exact geometry, so DIPs, headers and Arduino shields still plug in.
 
 ## Install and run
 
@@ -16,6 +33,7 @@ uv sync
 uv run tapetrace coupon -o out/coupon                 # print this first, tune the settings
 uv run tapetrace convert board.kicad_pcb -o out/board
 uv run tapetrace convert board.kicad_pcb -o out/board --set copper.trace_width=2.0 --set route.mode=reroute
+uv run tapetrace convert board.kicad_pcb -o out/board --set process.sides=1   # one plate, jumper wires
 uv run tapetrace schema > settings.schema.json        # every setting: unit, limits, description
 ```
 
@@ -28,23 +46,40 @@ needing KiCad installed.
 
 ## Output (`-o DIR`)
 
+Two plates (default):
+
 | file | what |
 |---|---|
-| `board.stl` | the plate, ridges up, ready to slice (no supports) |
-| `preview/viewer.html` | offline 3D viewer (WebGL2, no network). Has a ridge-side view, a component-side view and the jumper wires |
-| `copper_ridge_side.svg` | ridge layout as printed |
-| `copper_cut_template.svg` | copper shapes 1:1, for a vinyl/knife cutter |
-| `component_side_guide.svg` | part outlines + references, as engraved on the flat side |
-| `report.md` / `report.json` | sizes, rule check, jumpers, wires to add by hand, continuity checklist (beep / no-beep pairs), assembly steps, and the full resolved settings |
+| `plate_top.stl`, `plate_bottom.stl` | the plates, ridges up, ready to slice (no supports) |
+| `plates_bed.stl` | both side by side, when they fit the bed together |
+| `preview/viewer.html` | offline 3D viewer (WebGL2, no network). Shows the plates assembled, with a "plates apart" slider, component-side and solder-side views, and the bridges |
+| `copper_top.svg`, `copper_bottom.svg` | each plate as printed and taped |
+| `copper_cut_template_top.svg`, `…_bottom.svg` | copper shapes 1:1, for a vinyl/knife cutter |
+| `component_side_guide.svg` | the top plate with part outlines and references (engraved between its ridges) |
+| `report.md` / `report.json` | sizes, rule check, bridges, component-side joints, nets kept as designed, wires to add by hand, continuity checklist (beep / no-beep pairs), assembly steps, and the full resolved settings |
+
+One plate (`process.sides=1`): `board.stl`, `copper_ridge_side.svg`, `copper_cut_template.svg`,
+`component_side_guide.svg` (engraved on the flat side), the same reports and the preview with
+jumper wires.
 
 ## Modes
 
-- `route.mode=auto` (default): use the board's own copper if it already meets the tape rules,
-  otherwise re-route.
-- `as-is`: keep the designed traces on one copper layer (for boards drawn with wide traces).
-- `reroute`: always re-route.
+- `route.mode=auto` (default): use the board's own copper if it already meets the tape rules.
+  Otherwise keep the tracks that still work (`route.reuse_tracks`) and re-route the rest.
+- `as-is`: keep the designed copper (F.Cu on the top plate, B.Cu on the bottom one, vias as bridges;
+  one plate: the layer with the most tracks).
+- `reroute`: route from the netlist. Original tracks are still used, as kept pieces or as hints,
+  unless `route.reuse_tracks=false`.
 
-When re-routing, `placement.mode=expand` (default) spreads the parts as a set of rigid groups.
+**Kept tracks and hints**
+- When kept tracks leave pads unreachable, the board is also routed with nothing kept, following
+  the original tracks as cheaper corridors (`route.hint_factor`). The better result wins.
+- Tracks move with their parts only when every part they join moved the same way.
+
+**Placement**
+- `placement.try_original_first` routes the parts where the design put them first. If everything
+  connects, nothing moves.
+- Otherwise `placement.mode=expand` (default) spreads the parts as a set of rigid groups.
 Pin 1 of each group snaps to the 2.54 mm grid. Connectors that belong together are locked into
 one group: same orientation, close together, offsets on a 10 mil lattice. That covers the Uno's
 160 mil gap. The spread stops growing once the jumper count stops falling or the board would
@@ -62,27 +97,45 @@ Sections: `printer`, `process`, `copper`, `placement`, `route`, `text`, `output`
 
 Physical defaults worth knowing:
 
-- **Thickness at the pads:** plate 1.2 + ridge 0.8 = 2.0 mm. Leads must stick through, and the
-  report warns when `lead_length − min_protrusion` is less than that.
-- **Holes:** drill + 0.2 mm, at least 0.9 mm, octagonal so they print without support.
-- **Mirroring:** `process.component_side=flat` mirrors the print so that the flat side, seen from
-  where the parts go in, matches KiCad's top view.
+- **Thickness:** each plate is base 1.0 + ridge 0.8 = 1.8 mm, so the glued board is 3.6 mm at
+  the pads (`process.max_thickness` 8 mm is a hard limit).
+  - **This is more than the 3 mm tails of pin headers and DIP sockets.** Use long-tail headers or
+    machined sockets, or lower `process.raise_height`. The report warns about this.
+  - One plate: base 1.2 + ridge 0.8 = 2.0 mm.
+- **Holes:** drill + 0.2 mm, at least 0.9 mm, octagonal so they print without support. On two
+  plates, top-plate holes with no pad there get `process.align_tolerance` (0.1 mm) extra, so a
+  small offset between the glued plates doesn't pinch the leads.
+- **Alignment:** `process.dowels` (3) holes for 1.75 mm filament near three corners. Three corners
+  make an L, so the plates only fit together one way round.
+- **Bridges:** `copper.via_drill` 0.8 mm (for a lead offcut) with a 2.2 mm pad on both plates,
+  never under a part body. Each costs `route.via_cost` (30 mm of trace).
+- **Component-side joints:** `route.top_joints` = `exposed` (default), `all` or `none`, with
+  per-part overrides `top_joint_parts` and `no_top_joint_parts`. A part with no closed Fab outline
+  counts as covered.
+- **Mirroring:**
+  - Top plate: printed as KiCad shows it.
+  - Bottom plate: mirrored, because it is seen from the back.
+  - One plate: `process.component_side=flat` mirrors the print, so the flat side seen from where
+    the parts go in matches KiCad's top view.
 
 ## How it works
 
 1. `ingest/kicad.py` parses the board with a lossless S-expression parser: pads, nets,
    courtyards and the Edge.Cuts outline.
 2. `adapt/` finds the rigid groups, then handles spreading and snapping.
-3. `route/` routes on a lattice with Dijkstra:
-   - pads join the lattice through exact exit rays, so off-grid parts still route;
-   - jumpers are graph edges of fixed kit spans;
+3. `route/reuse.py` picks the original tracks to keep and the rest become hints.
+4. `route/` routes on a lattice with Dijkstra, stacked once per copper side:
+   - pads join the lattice through exact exit rays, so off-grid parts still route; a pad joins
+     only the sides it may be soldered on;
+   - bridges are edges between the layers; jumpers (one plate) are graph edges of fixed kit spans;
    - paths are pulled taut afterwards;
    - several passes run, each putting the nets that failed first;
    - targeted rip-up and reroute frees pads that other nets have walled in.
-4. `drc.py` is an independent checker. It doesn't share code with the router and covers gaps,
-   widths, edge clearance, hole rings and connectivity (including through jumpers).
-5. `solid.py` builds the plate with manifold3d. `export/` writes the STL, SVGs, reports and
-   preview.
+5. `drc.py` is an independent checker. It doesn't share code with the router and covers, per
+   plate: gaps, widths, edge clearance and hole rings. It also checks connectivity (through
+   jumpers, bridges and pins), joints on covered pins, bridges under parts, and thickness.
+6. `solid.py` builds each plate with manifold3d. `plates.py` places the dowels and labels.
+   `export/` writes the STLs, SVGs, reports and preview.
 
 ## Status
 

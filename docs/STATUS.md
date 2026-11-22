@@ -6,51 +6,72 @@ Living handoff file: what works, what's broken, what's next. Update it at the en
 | | milestone | state |
 |---|---|---|
 | M0 | calibration coupon | done (not printed yet) |
-| M1 | as-is mode (board's own copper, one layer) | done |
+| M1 | as-is mode (board's own copper) | done, one or two plates |
 | M2 | routing at original placement, jumpers, rule check, continuity list | done: exit rays, rip-up with removable escapes |
-| M3 | placement: rigid groups, spread, snap, bed fit | done. Outline kept while parts fit; shields never move their headers |
+| M3 | placement: rigid groups, spread, snap, bed fit | done. Original placement tried first; outline kept while parts fit |
 | M4 | negotiated congestion + bend cost, preview, KiCad write-back | preview done; the other two pending |
-| M5 | Gerber/Excellon as-is, SMD parts | pending |
+| M5 | Gerber/Excellon as-is, SMD parts | pending (SMD on F now lands on the top plate for free) |
+| 2S | two plates: bridges, component-side joints on exposed pins, dowels, design tracks reused | done 2026-11-22 |
 
-## Results with default settings (`tools/gallery.py`, 2026-11-21)
-| board | output | jumpers | hand wires | rules | time |
-|---|---|---|---|---|---|
-| ecc83-pp (KiCad demo, 52 × 46 mm) | 64.7 × 62.0 mm | 2 | 0 | OK | 2 s |
-| Nano carrier (fixture) | 100 × 70 mm | 6 | 0 | OK | 3 s |
-| Uno shield (fixture) | 80 × 55 mm, headers fixed | 3 | 0 | OK | 2 s |
-| forced crossing (fixture) | 30 × 25 mm | 1 (the minimum possible) | 0 | OK | <1 s |
-| header fan-out (fixture) | 80 × 60 mm | 0 | 0 | OK | <1 s |
-| pic_programmer (KiCad demo, dense, 2 layers) | 208 × 122 mm | 47 | 2 (GND at U2) | NOT OK | 106 s |
+## Results with default settings: two plates (`tools/gallery.py`, 2026-11-22)
+| board | output | bridges | top joints | nets kept as designed | hand wires | rules | time |
+|---|---|---|---|---|---|---|---|
+| ecc83-pp (KiCad demo, 52 × 46 mm, 1 layer) | 52.1 × 46.4 mm, parts not moved | 1 | 4 | 7 of 9 | 0 | OK | 1 s |
+| Nano carrier (fixture) | 100 × 70 mm | 3 | 8 | – | 0 | OK | 3 s |
+| Uno shield (fixture) | 80 × 55 mm, headers fixed | 4 | 2 | – | 0 | OK | 1 s |
+| forced crossing (fixture, covered header pins) | 30 × 25 mm | 2 | 0 | – | 0 | OK | <1 s |
+| header fan-out (fixture) | 80 × 60 mm | 0 | 0 | – | 0 | OK | 1 s |
+| pic_programmer (KiCad demo, dense, 2 layers) | 208 × 122 mm | 24 | 41 | 0 (9 partly at original placement) | 1 (VPP/MCLR U6.4–U5.4) | NOT OK (that wire) | 268 s |
+| tracked board (fixture, 2 layers, one clash) | 60 × 40 mm | 1 (the design's via) | 1 | 3 of 4 | 0 | OK | <1 s |
+
+One plate (`process.sides=1`) with `route.reuse_tracks=false placement.try_original_first=false`
+gives byte-identical results to commit 58be4f3 (checked 2026-11-22). The old one-plate numbers:
+ecc83 2 jumpers; Nano 6; Uno 3; crossing 1; fan-out 0; pic 47 jumpers + 2 hand wires in 106 s.
 
 ## Known issues
-- **ecc83 grows from 52 × 46 to 65 × 62 mm.** Its mounting-hole pads (P5–P8) sit closer to the edge
-  than tape pads may. So `_inside()` (adapt/place.py) and the outline check in `route/router.py:setup`
-  reject the original outline.
-- **pic_programmer** leaves 2 GND pins of U2 (a DIP-14) walled in. Rip-up only shuffles which net
-  loses. It also takes 106 s, mostly in the adapt loop plus rip-up.
+- **pic_programmer** still needs 1 hand wire, and takes 268 s.
+  - It is slower than one plate (106 s): the lattice is twice the size, and the original placement
+    plus the reuse fallback add routing runs.
+  - Its quick candidates: as designed 7 unrouted; spread x1.0: 2; x1.08: 5.
+- **Header and DIP-socket tails (3 mm) don't stick through the 3.6 mm glued plates.**
+  - The report warns. Long-tail headers or machined sockets are needed, or a lower
+    `process.raise_height`.
+  - Physics, not a bug; the user hasn't been asked whether to change the default yet.
+- **Covered-pin detection depends on the Fab outline.** Parts without a closed Fab outline count as
+  covered: TO-92 in pic, mounting holes and the fixture caps. That costs bridges where a joint would
+  have worked. Override with `route.top_joint_parts`.
+- **Kept tracks can block other nets.** At pic's original placement, keeping tracks left 17 pads
+  unconnected against 10 without. A fallback compares and keeps the better, but a finer choice
+  (drop only the kept pieces in the way) would do better.
 - **Many gaps between 0.6 and 0.8 mm** (the soft clearance) on every board. Legal, but a bit harder
   to cut.
-- **Guide labels** sometimes sit on pads in small footprints (D1, C1 on the Nano carrier).
-- **Lint:** `ruff check` with the extended rule set reports 38 style findings. They were reviewed
-  2026-11-21: no bugs among them.
+- **Guide labels** sometimes sit on pads in small footprints. On the top plate they are cut back
+  from the copper, so some get clipped.
+- **Lint:** `ruff check` with the extended rule set reports 60 style findings (54 before this
+  session). The new ones are B023 in the union-find closures in `drc.py` and `route/reuse.py`
+  (false positives: the closure is used only inside its loop) and string-concatenation style.
 
 ## Next (in order)
-1. **Mechanical pads** (no net, or mounting holes): print just the hole, no ridge, and leave them
-   out of the outline-fit and edge-clearance checks. Expected: ecc83 keeps 52 × 46 mm.
-2. **Negotiated-congestion routing** (PathFinder-style present and history costs) plus bend
-   cost. Goals: 0 hand wires on pic_programmer, fewer jumpers, under 60 s.
-3. **Original tracks as routing hints:** when re-routing a board that already has tracks, make
-   the original track corridors cheaper, so the result keeps the designer's layout where widths allow.
-4. **KiCad write-back:** save the routed result as `.kicad_pcb` (wide tracks, jumpers as 2-pad
-   footprints). The user can then fix it by hand in KiCad and re-run in as-is mode.
-5. **Physical tests:** print `out/coupon/coupon.stl` and tune the defaults. Then print the Nano
-   carrier, fit a Nano and a DIP socket, apply tape and run the continuity checklist.
-6. **M5:** Gerber/Excellon as-is through gerbonara; SMD parts (pads on F flipped to the ridge side).
+1. **Negotiated-congestion routing** (PathFinder-style present and history costs) plus bend
+   cost. Goals: 0 hand wires on pic_programmer, fewer bridges, under 60 s. With two layers this
+   matters more than it did with one.
+2. **Smarter reuse:** when kept pieces block a net, drop only those pieces (rip-up knows the
+   blockers) instead of choosing between all-kept and nothing-kept.
+3. **Physical tests:**
+   - Print `out/coupon/coupon.stl` and tune the defaults.
+   - Print the two plates of the Nano carrier, glue them with dowels, and check alignment and lead
+     length.
+   - Apply tape and run the continuity checklist.
+4. **KiCad write-back:** save the routed result as `.kicad_pcb`, with F.Cu/B.Cu tracks, bridges as
+   vias and jumpers as 2-pad footprints.
+5. **Mechanical pads** (no net, or mounting holes): print just the hole with no ridge. ecc83
+   already keeps its outline now, because the original placement is tried first.
+6. **M5:** Gerber/Excellon as-is through gerbonara; SMD parts beyond 2-pad.
 
 ## Ideas (not scheduled)
-- A printed "overpass" instead of a jumper: a short raised bridge with a tunnel for the lower
-  trace. That trace would have to be taped before the bridge goes on, so the bridge would be
-  a separate glued part. Probably not worth it.
+- A printed "overpass" instead of a jumper: superseded by the two plates.
+- Top pads only where a top joint is used, not on every exposed pin. This would mean less tape to
+  cut and more room on top.
 - Rank jumpers by how easy they are to fit (kit lengths, no crossings on the component side).
 
 ## Session log
@@ -60,3 +81,20 @@ Living handoff file: what works, what's broken, what's next. Update it at the en
   - The user accepts hand wires on large projects. Users will know the limits and avoid edge
     cases, so the aim is to keep hand wires to a minimum, not to guarantee zero.
   - Set the repo up for continuation: AGENTS.md, docs/, first commit.
+- **2026-11-22.** Two plates and design tracks first (user requests). See DECISIONS 13–16.
+  - **Added:**
+    - `process.sides` (default 2) and a layered router with bridges.
+    - Covered/exposed pins from the Fab outline (`Pad.covered`).
+    - `route/reuse.py` for kept tracks and hints, with a fallback.
+    - Original placement first, and tracks moving with their groups.
+    - `plates.py` for dowels, labels and frames.
+    - Two-plate export: STLs, SVGs and an assembled 3D preview with "plates apart".
+    - Per-plate rule check: covered joints, bridges under parts, thickness.
+    - Fixtures got Fab outlines; new `tracked_board` / `tracked_clean_board`.
+  - **Verified:**
+    - 44 tests pass (slow included).
+    - The gallery numbers above.
+    - One-plate output byte-identical with the new features off.
+    - Previews checked in headless Chromium.
+  - **Not committed:** waiting for the user.
+

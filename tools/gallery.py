@@ -37,13 +37,16 @@ EXAMPLES = [
      "The four Uno headers, including the 160 mil D7/D8 gap, with parts in between. "
      "The headers frame the board, so they must not move at all."),
     ("fixture:interleaved_board", "interleaved", "Forced crossing",
-     "A 1×4 header wired A, B, A, B against the board edge. On one layer the two nets have to "
-     "cross, so one jumper is the best possible result."),
+     "A 1×4 header wired A, B, A, B against the board edge. The two nets have to cross. Header pins sit "
+     "under the plastic, so they can't be soldered on the top plate: the crossing goes through bridges."),
     ("fixture:fanout_board", "fanout", "Header fan-out",
      "A 2×5 header fanned out to parts spread around it."),
     ("tests/data/downloads/10.0.0/pic_programmer.kicad_pcb", "pic_programmer", "KiCad demo · PIC programmer",
-     "A dense double-sided board squeezed onto one tape layer: the stress test. "
-     "Expect many jumpers and a few hand wires."),
+     "A dense double-sided board: the stress test. Its tracks are too thin and too close for tape, "
+     "so it is re-routed on the two plates, following the original paths where they fit."),
+    ("fixture:tracked_board", "tracked", "Routed two-layer board",
+     "Tracks already drawn at tape width on both layers, with one via, but net C is drawn across net B. "
+     "Everything else is kept exactly as designed; only the clash is re-routed."),
 ]
 
 IN_LAYER_COLORS = {"F.Cu": "#d1453b", "B.Cu": "#3f7fd1"}
@@ -163,14 +166,23 @@ def render_input(b) -> tuple[str, dict, object]:
 
 
 def render_output(lay, wires: list[dict], uid: str) -> tuple[str, str, object]:
-    """Returns (defs, component-side view, outline). The ridge view mirrors the same defs."""
+    """Returns (defs, component-side view, outline). The ridge view mirrors the same defs.
+
+    Two plates: the component-side view is the top plate (its copper solid, the bottom plate's
+    copper showing through); the ridge view is the bottom plate as printed.
+    """
     cu = unary_union(list(lay.copper.values())) if lay.copper else None
+    top = unary_union(list(lay.copper_top.values())) if lay.copper_top else None
     holes = unary_union([h.poly for h in lay.holes]) if lay.holes else None
     defs = (f'<path id="pl{uid}" d="{d(lay.outline)}" fill-rule="evenodd"/>'
             f'<path id="cu{uid}" d="{d(cu)}" fill-rule="evenodd"/>'
+            f'<path id="ct{uid}" d="{d(top)}" fill-rule="evenodd"/>'
             f'<path id="ho{uid}" d="{d(holes)}"/>')
     C = [f'<use href="#pl{uid}" fill="#d8d2c4" stroke="#8a8170" stroke-width="0.25"/>',
-         f'<g class="l-xray"><use href="#cu{uid}" fill="#c87533" fill-opacity="0.5"/></g>']
+         f'<g class="l-xray"><use href="#cu{uid}" fill="{"#3f7fd1" if lay.sides == 2 else "#c87533"}" '
+         f'fill-opacity="{0.35 if lay.sides == 2 else 0.5}"/></g>']
+    if lay.sides == 2:
+        C.append(f'<use href="#ct{uid}" fill="#c87533"/>')
     cl = [f'<path d="{d(c.courtyard.boundary.buffer(0.2))}" fill="#6b6457"/>'
           for c in lay.board.components if c.courtyard is not None and not c.courtyard.is_empty and not c.virtual]
     C.append(f'<g class="l-guide">{"".join(cl)}{"".join(ref_text(c, "#4a443b") for c in lay.board.components)}</g>')
@@ -188,6 +200,13 @@ def render_output(lay, wires: list[dict], uid: str) -> tuple[str, str, object]:
                   f'({j.length:.2f} mm)</title></path>'
                   f'<circle cx="{ax:.2f}" cy="{ay:.2f}" r="0.5" fill="#e8b10f"/>'
                   f'<circle cx="{bx:.2f}" cy="{by:.2f}" r="0.5" fill="#e8b10f"/>')
+    for k, b in enumerate(lay.bridges, 1):
+        jl.append(f'<circle cx="{b.x:.2f}" cy="{b.y:.2f}" r="1.3" fill="none" stroke="#5ad1c4" stroke-width="0.45">'
+                  f'<title>bridge B{k}: {esc(b.net)}</title></circle>')
+    for lab in lay.top_joints:
+        x, y = lay.pad_xy[lab]
+        jl.append(f'<circle cx="{x:.2f}" cy="{y:.2f}" r="0.45" fill="#fff4c2"><title>component-side joint {esc(lab)}'
+                  f'</title></circle>')
     C.append(f'<g class="l-jump">{"".join(jl)}</g>')
     wl = []
     for w in wires:
@@ -214,7 +233,7 @@ def source_path(spec: str, work: Path) -> Path:
 def build(out: Path) -> Path:
     out.mkdir(parents=True, exist_ok=True)
     cfg_base = load_config(None, [])
-    sections, nav = [], []
+    sections, nav, stat_row = [], [], []
     for i, (spec, name, title, blurb) in enumerate(EXAMPLES):
         src = source_path(spec, out)
         if not src.exists():
@@ -244,15 +263,26 @@ def build(out: Path) -> Path:
         ow, oh = res["board_size"]
         notes = [n for n in lay.notes if not n.startswith("spacings tried")][:4]
         ok = drc["ok"]
+        pl = lambda n, w: f"{n} {w}{'' if n == 1 else 's'}"
+        if lay.sides == 2:
+            links = (f"{pl(len(lay.bridges), 'bridge')} · {pl(len(lay.top_joints), 'component-side joint')} · "
+                     + (f"{pl(len(lay.jumpers), 'jumper')} · " if lay.jumpers else "")
+                     + (f"{len(lay.kept_nets)} nets kept as designed · " if lay.kept_nets else ""))
+            files = (f' · <a href="{name}/plate_top.stl">plate_top.stl</a> · <a href="{name}/plate_bottom.stl">'
+                     f'plate_bottom.stl</a> · cut templates <a href="{name}/copper_cut_template_top.svg">top</a> '
+                     f'<a href="{name}/copper_cut_template_bottom.svg">bottom</a>')
+        else:
+            links = f"{pl(len(lay.jumpers), 'jumper')} · "
+            files = (f' · <a href="{name}/board.stl">board.stl</a> · <a href="{name}/copper_cut_template.svg">'
+                     f'cut template</a>')
         out_stats = (
             f'<div><b>{esc(lay.mode)}</b> · {ow:.1f} × {oh:.1f} mm · '
             f'<span class="{"ok" if ok else "fail"}">rules {"OK" if ok else "NOT OK"}</span> · {dt:.0f} s</div>'
-            f'<div>{len(lay.jumpers)} jumper{"s" if len(lay.jumpers) != 1 else ""} · '
-            f'{len(wires)} hand wire{"s" if len(wires) != 1 else ""} · {len(lay.holes)} holes · '
+            f'<div>{links}{pl(len(wires), "hand wire")} · {len(lay.holes)} holes · '
             f'{drc["soft_gaps"]} gaps under the preferred 0.8 mm (all ≥ 0.6 mm)</div>'
             + "".join(f'<div class="note">{esc(n)}</div>' for n in notes)
-            + f'<div class="links"><a href="{name}/report.md">report.md</a> · <a href="{name}/board.stl">board.stl</a>'
-              f' · <a href="{name}/copper_cut_template.svg">cut template</a></div>')
+            + f'<div class="links"><a href="{name}/report.md">report.md</a>{files}</div>')
+        stat_row.append((title, lay, wires, ok, dt, ow, oh))
         has_tracks = in_stats["tracks"] > 0
         in_checks = (('<label><input type="checkbox" data-l="l-tracks" checked> tracks</label>'
                       '<label><input type="checkbox" data-l="l-zones" checked> zones</label>' if has_tracks else "")
@@ -271,9 +301,9 @@ def build(out: Path) -> Path:
     </div>
     <div class="pane">
       <div class="bar"><span class="tag out">tapetrace</span>
-        <button data-v="comp" class="on">component side</button><button data-v="ridge">ridge side, as printed</button><button data-v="3d">3D</button>
-        <span class="opts" data-for="comp"><label><input type="checkbox" data-l="l-xray" checked> ridges behind</label>
-        <label><input type="checkbox" data-l="l-jump" checked> jumpers</label></span></div>
+        <button data-v="comp" class="on">{"top plate" if lay.sides == 2 else "component side"}</button><button data-v="ridge">{"bottom plate, as printed" if lay.sides == 2 else "ridge side, as printed"}</button><button data-v="3d">3D</button>
+        <span class="opts" data-for="comp"><label><input type="checkbox" data-l="l-xray" checked> {"bottom copper behind" if lay.sides == 2 else "ridges behind"}</label>
+        <label><input type="checkbox" data-l="l-jump" checked> {"bridges" if lay.sides == 2 else "jumpers"}</label></span></div>
       <div class="stage"><svg class="zoom" viewBox="{vb}" data-vb="{vb}" preserveAspectRatio="xMidYMid meet"><defs>{defs}</defs>
         <g class="v-comp">{comp}</g><g class="v-ridge" style="display:none">{ridge}</g></svg>
         <iframe class="v-3d" data-src="{name}/preview/viewer.html#iso,embed" hidden></iframe></div>
@@ -282,7 +312,13 @@ def build(out: Path) -> Path:
   </div>
 </section>''')
         nav.append(f'<a href="#{esc(name)}">{esc(title)}</a>')
-        print(f"   {lay.mode}, {len(lay.jumpers)} jumpers, {len(wires)} hand wires, rules {'OK' if ok else 'NOT OK'}, {dt:.0f} s")
+        print(f"   {lay.mode}, {len(lay.bridges)} bridges, {len(lay.top_joints)} top joints, {len(lay.jumpers)} jumpers, "
+              f"{len(lay.kept_nets)} nets kept, {len(wires)} hand wires, rules {'OK' if ok else 'NOT OK'}, {dt:.0f} s")
+    print("\n| board | output | bridges | top joints | jumpers | nets kept | hand wires | rules | time |")
+    print("|---|---|---|---|---|---|---|---|---|")
+    for title, lay, wires, ok, dt, ow, oh in stat_row:
+        print(f"| {title} | {ow:.1f} × {oh:.1f} mm | {len(lay.bridges)} | {len(lay.top_joints)} | {len(lay.jumpers)} | "
+              f"{len(lay.kept_nets)} | {len(wires)} | {'OK' if ok else 'NOT OK'} | {dt:.0f} s |")
     page = PAGE.replace("%NAV%", "".join(nav)).replace("%SECTIONS%", "".join(sections)).replace(
         "%SETTINGS%", esc(json.dumps({"trace": cfg_base.copper.trace_width, "gap": cfg_base.printer.min_gap})))
     index = out / "index.html"
@@ -348,13 +384,16 @@ PAGE = r"""<!doctype html>
     <span><span class="sw" style="background:#9fd3ff"></span>connections still to route</span>
     <span>→</span>
     <span><span class="sw" style="background:#d8d2c4"></span>printed plastic</span>
-    <span><span class="sw" style="background:#c87533"></span>ridge = copper tape</span>
-    <span><span class="sw" style="background:#e8b10f"></span>jumper wire (component side)</span>
+    <span><span class="sw" style="background:#c87533"></span>ridge = copper tape (top plate)</span>
+    <span><span class="sw" style="background:#3f7fd1;opacity:.6"></span>bottom plate copper, seen through</span>
+    <span><span class="sw" style="background:#5ad1c4"></span>bridge (wire through both plates)</span>
+    <span><span class="sw" style="background:#fff4c2"></span>pin soldered on the top plate too</span>
     <span><span class="sw" style="background:#e0453a"></span>wire to add by hand</span>
   </div>
-  <p class="blurb" style="margin-top:8px">Both sides use KiCad's top view and the same coordinates, so parts line up. The output's
-    "component side" is that view of the print: engraved part outlines, with the ridges showing through. "Ridge side,
-    as printed" is the mirror image, the way it comes off the bed. Default settings throughout (%SETTINGS%).</p>
+  <p class="blurb" style="margin-top:8px">Both sides use KiCad's top view and the same coordinates, so parts line up.
+    The output is two plates glued back to back. "Top plate" is the component side: its tape ridges, the engraved part
+    outlines, and the bottom plate's copper showing through. "Bottom plate, as printed" is the solder side the way it
+    comes off the bed (mirrored). Default settings throughout (%SETTINGS%).</p>
   %SECTIONS%
 </main>
 <script>

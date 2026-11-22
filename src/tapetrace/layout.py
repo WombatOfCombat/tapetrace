@@ -21,6 +21,14 @@ class Jumper:
 
 
 @dataclass
+class Bridge:
+    """Wire through a hole joining the two plates' copper (soldered on both sides)."""
+    net: str
+    x: float
+    y: float
+
+
+@dataclass
 class Hole:
     x: float
     y: float
@@ -34,7 +42,7 @@ class Layout:
     board: Board
     mode: str                                   # "as-is" | "reroute"
     outline: Polygon
-    copper: dict[str, BaseGeometry]             # net -> ridge copper
+    copper: dict[str, BaseGeometry]             # net -> ridge copper on the solder side (bottom plate)
     holes: list[Hole] = field(default_factory=list)
     jumpers: list[Jumper] = field(default_factory=list)
     pad_net: dict[str, str] = field(default_factory=dict)     # "U1.3" -> net
@@ -43,3 +51,11 @@ class Layout:
     notes: list[str] = field(default_factory=list)
     stats: dict = field(default_factory=dict)
     traces: dict = field(default_factory=dict)                 # net -> [polyline, ...] (reroute mode)
+    sides: int = 1
+    copper_top: dict[str, BaseGeometry] = field(default_factory=dict)   # component side (top plate)
+    bridges: list[Bridge] = field(default_factory=list)
+    top_joints: list[str] = field(default_factory=list)       # pads soldered on the component side too
+    kept_nets: list[str] = field(default_factory=list)        # nets whose original tracks were kept
+
+    def plate_copper(self, layer: int) -> dict[str, BaseGeometry]:
+        return self.copper if layer == 0 else self.copper_top

@@ -5,13 +5,14 @@ import pytest
 from conftest import demo
 
 from tapetrace import drc
-from tapetrace.config import Config, load_config
+from tapetrace.config import load_config
 from tapetrace.ingest.kicad import load_kicad
 from tapetrace.route.router import make_routed
 
 
 def route(path, *sets):
-    cfg = load_config(None, list(sets))
+    """One plate (the single-sided router behaviour these tests pin down)."""
+    cfg = load_config(None, ["process.sides=1", *sets])
     return make_routed(load_kicad(path), cfg)[0], cfg
 
 
@@ -63,7 +64,7 @@ def test_drc_catches_a_short(write_board):
     nets = sorted(lay.copper)
     a, b = nets[0], nets[1]
     lay.copper[a] = unary_union([lay.copper[a], lay.copper[b].buffer(0.01)])
-    assert drc.check(lay, Config())["shorts"]
+    assert drc.check(lay, cfg)["shorts"]
 
 
 def test_off_grid_metric_parts_route(tmp_path):
@@ -86,10 +87,12 @@ def test_dense_real_board_reports_instead_of_failing():
     assert not rep["shorts"] and not rep["gaps"]
 
 
-def test_ripup_undoes_exactly_what_routing_adds(write_board):
+@pytest.mark.parametrize("sides", [1, 2])
+def test_ripup_undoes_exactly_what_routing_adds(write_board, sides):
     import numpy as np
+
     from tapetrace.route.router import new_router, setup
-    cfg = Config()
+    cfg = load_config(None, [f"process.sides={sides}"])
     su = setup(load_kicad(write_board("nano_carrier")), cfg)
     r = new_router(su, cfg)
     order = sorted(n for n in su.nets if len(su.nets[n]) > 1)

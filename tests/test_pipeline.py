@@ -1,5 +1,6 @@
 import json
 
+import pytest
 from conftest import demo
 
 from tapetrace.config import load_config
@@ -13,7 +14,7 @@ def _run(src, out, *sets):
 
 
 def test_as_is_single_sided_demo(tmp_path):
-    code, rep = _run(demo("10.0.0", "ecc83-pp.kicad_pcb"), tmp_path, "route.mode=as-is")
+    code, rep = _run(demo("10.0.0", "ecc83-pp.kicad_pcb"), tmp_path, "route.mode=as-is", "process.sides=1")
     assert rep["mode"] == "as-is" and rep["layer"] == "B.Cu"
     assert rep["mesh"]["watertight"]
     assert rep["mesh"]["genus"] == rep["mesh"]["expected_genus"] == 33
@@ -21,14 +22,16 @@ def test_as_is_single_sided_demo(tmp_path):
     assert (tmp_path / "component_side_guide.svg").exists()
 
 
-def test_reroute_end_to_end_and_deterministic(tmp_path, write_board):
+@pytest.mark.parametrize("sides", [1, 2])
+def test_reroute_end_to_end_and_deterministic(tmp_path, write_board, sides):
     src = write_board("nano_carrier")
     a, b = tmp_path / "a", tmp_path / "b"
-    code, rep = _run(src, a)
+    code, rep = _run(src, a, f"process.sides={sides}")
     assert code == 0 and rep["mode"] == "reroute" and rep["drc"]["ok"]
     assert rep["mesh"]["watertight"] and rep["mesh"]["genus"] == rep["mesh"]["expected_genus"]
-    _run(src, b)
-    assert (a / "board.stl").read_bytes() == (b / "board.stl").read_bytes()
+    _run(src, b, f"process.sides={sides}")
+    for stl in (["board.stl"] if sides == 1 else ["plate_top.stl", "plate_bottom.stl", "plates_bed.stl"]):
+        assert (a / stl).read_bytes() == (b / stl).read_bytes()
     assert (a / "report.json").read_text().replace(str(a), "") == (b / "report.json").read_text().replace(str(b), "")
 
 

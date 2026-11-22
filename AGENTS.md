@@ -1,7 +1,11 @@
 # tapetrace: notes for coding agents
 
-KiCad `.kicad_pcb` → 3D-printable plate with raised ridges for copper tape. Parts are spread,
-the board is re-routed on one layer with jumper wires, and the result is an STL plus reports.
+KiCad `.kicad_pcb` → 3D-printable plates with raised ridges for copper tape.
+- By default it makes two plates glued back to back: a two-sided board with bridges between the plates.
+- `process.sides=1` makes one plate with jumper wires.
+- The design's own tracks are kept where they still work; the rest is re-routed, and parts are
+  spread if needed.
+- The result is STLs plus reports.
 Read `README.md` for what it does, `docs/STATUS.md` for where work stands, `docs/DECISIONS.md`
 for what is settled and why. The original design is in `docs/PLAN.md`.
 
@@ -31,10 +35,14 @@ uv run python tools/debug_render.py BOARD out.svg   # router debug view (ADAPT=1
 ## Map
 - `ingest/` reads KiCad (`sexpr.py` is the lossless parser).
 - `adapt/` contains rigid groups (`groups.py`) and spreading and snapping (`place.py`).
-- `route/core.py` is the search: lattice and Dijkstra, exit rays, jumpers, escapes, rip-up support.
-- `route/router.py` is the board-level layer: passes, the rip-up loop and final copper.
+- `route/core.py` is the search: layered lattice (layer 0 = bottom / solder side, 1 = top) and
+  Dijkstra, exit rays, bridges, jumpers, escapes, kept copper, hints, rip-up support.
+- `route/router.py` is the board-level layer: pad join sides (`pad_join`), passes, the rip-up loop,
+  the reuse fallback and final copper per side.
+- `route/reuse.py` decides which original tracks and vias to keep; the rest become hints.
+- `plates.py` covers the two-plate frames, dowels and plate labels.
 - `drc.py` is the independent rule checker.
-- `solid.py` does the manifold3d geometry.
+- `solid.py` does the manifold3d geometry (one plate per call).
 - `export/` holds the SVG writer, report.md/json and the 3D preview.
 - `pipeline.py` ties it together: `layout_for()` picks the mode, `export()` writes the files.
 - `tests/fixtures/boards.py` generates the synthetic boards (Nano carrier, Uno shield, …).
@@ -42,8 +50,15 @@ uv run python tools/debug_render.py BOARD out.svg   # router debug view (ADAPT=1
 ## Rules that are easy to break
 - **No hard-coded numbers.** Every tunable goes into `config.py` as `mm(default, description,
   limits)`. A front end will be built from `tapetrace schema`.
-- **2D work stays in KiCad's frame** (y down). Only `export()` converts to the print frame via
-  `kicad_to_print`. Back-side footprints are stored already flipped, so never mirror twice.
+- **2D work stays in KiCad's frame** (y down). Only `export()` converts to the print frame:
+  - `kicad_to_print` for one plate;
+  - `plates.to_plate` for two (the top plate is unmirrored, the bottom one mirrored).
+
+  Back-side footprints are stored already flipped, so never mirror twice.
+- **`Layout.copper` is always the solder side** (bottom plate); `copper_top` is the component side.
+- **`process.sides=1` must keep giving the old results.** Before changing the router, compare the
+  fixtures with `--set process.sides=1 route.reuse_tracks=false placement.try_original_first=false`
+  against the previous commit; they should be byte-identical unless the change is meant to alter them.
 - **`drc.py` must not import from `route/`.** It is the independent check on the router.
 - **Outputs must be deterministic.** Identical input gives byte-identical STL and report; a test
   checks this. Sort before iterating any set or dict that feeds output.

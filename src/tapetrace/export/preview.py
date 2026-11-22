@@ -1,8 +1,9 @@
 """Offline 3D preview: preview/viewer.html + viewer_data.js (raw WebGL2, no libraries, no network).
 
-The mesh is the exact STL solid, shipped indexed and base64-encoded. The shader colours it by
-height: copper above the plate top, plastic below, darker where the component-side guide is
-engraved. Jumper wires are drawn as arcs under the board (they go on the component side).
+The mesh is the exact STL solid (two plates: both, assembled, the bottom plate turned over under
+the top one), shipped indexed and base64-encoded. The shader colours it by height: copper above
+the plate top, plastic below, darker where the guide is engraved. Jumper wires are drawn as arcs
+on the component side, bridges as short wires straight through both plates.
 """
 from __future__ import annotations
 
@@ -20,13 +21,25 @@ def _b64(a: np.ndarray) -> str:
     return base64.b64encode(np.ascontiguousarray(a).tobytes()).decode()
 
 
-def write_preview(out_dir: str, solid, lay, cfg, layers, data: dict) -> str:
+def write_preview(out_dir: str, parts, lay, cfg, data: dict, eng_bottom: bool = False,
+                  eng_top: bool = False) -> str:
+    """parts: [(manifold, plate)] with plate 0 (one plate), +1 (top plate) or -1 (bottom plate, below)."""
     d = os.path.join(out_dir, "preview")
     os.makedirs(d, exist_ok=True)
-    m = solid.to_mesh()
-    pos = np.asarray(m.vert_properties, dtype=np.float32)[:, :3]
-    idx = np.asarray(m.tri_verts, dtype=np.uint32).ravel()
-    side = cfg.process.component_side
+    pos_l, idx_l, pl_l, base = [], [], [], 0
+    for solid, plate in parts:
+        m = solid.to_mesh()
+        pos = np.asarray(m.vert_properties, dtype=np.float32)[:, :3]
+        pos_l.append(pos)
+        idx_l.append(np.asarray(m.tri_verts, dtype=np.uint32).ravel() + base)
+        pl_l.append(np.full(len(pos), plate, dtype=np.float32))
+        base += len(pos)
+    pos = np.concatenate(pos_l) if pos_l else np.zeros((0, 3), np.float32)
+    idx = np.concatenate(idx_l) if idx_l else np.zeros(0, np.uint32)
+    plate = np.concatenate(pl_l) if pl_l else np.zeros(0, np.float32)
+    two = lay.sides == 2
+    side = "ridge" if two else cfg.process.component_side     # two plates: assembled, seen from F
+    top_z = cfg.plate_h
     arcs = []
     for j in lay.jumpers:
         ax, ay = kicad_xy_to_print(*j.a, side)
@@ -35,9 +48,16 @@ def write_preview(out_dir: str, solid, lay, cfg, layers, data: dict) -> str:
         pts = []
         for k in range(13):
             t = k / 12
-            z = -lift * math.sin(math.pi * t) if side == "flat" else cfg.base_h + cfg.ridge_h + lift * math.sin(math.pi * t)
+            if side == "flat":
+                z = -lift * math.sin(math.pi * t)
+            else:
+                z = top_z + lift * math.sin(math.pi * t)
             pts += [ax + (bx - ax) * t, ay + (by - ay) * t, z]
         arcs.append([round(v, 3) for v in pts])
+    wires = []
+    for b in lay.bridges:
+        x, y = kicad_xy_to_print(b.x, b.y, side)
+        wires.append([round(v, 3) for v in (x, y, -top_z - 0.8, x, y, top_z + 0.8)])
     lo = pos.min(axis=0).tolist() if len(pos) else [0, 0, 0]
     hi = pos.max(axis=0).tolist() if len(pos) else [1, 1, 1]
     report = ""
@@ -50,13 +70,16 @@ def write_preview(out_dir: str, solid, lay, cfg, layers, data: dict) -> str:
         "title": os.path.basename(lay.board.source or "board"),
         "mode": lay.mode,
         "component_side": side,
+        "two": two,
         "base_h": cfg.base_h, "ridge_h": cfg.ridge_h,
-        "engrave": cfg.text.depth if layers.engrave_bottom is not None else 0.0,
+        "engrave": cfg.text.depth if eng_bottom else 0.0,
+        "engrave_top": cfg.text.depth if eng_top else 0.0,
         "lo": lo, "hi": hi,
-        "pos": _b64(pos), "idx": _b64(idx), "nidx": int(idx.size),
-        "jumpers": arcs,
+        "pos": _b64(pos), "idx": _b64(idx), "nidx": int(idx.size), "plate": _b64(plate),
+        "jumpers": arcs, "bridges": wires,
         "stats": {"size": f"{hi[0] - lo[0]:.1f} x {hi[1] - lo[1]:.1f} x {hi[2] - lo[2]:.1f} mm",
-                  "jumpers": len(lay.jumpers), "holes": len(lay.holes),
+                  "jumpers": len(lay.jumpers), "bridges": len(lay.bridges),
+                  "top joints": len(lay.top_joints), "holes": len(lay.holes),
                   "rules": drc.get("summary", "")},
         "ok": bool(drc.get("ok", False)),
         "report": report,
@@ -109,14 +132,15 @@ VIEWER = r"""<!doctype html>
     <div class="kv" id="kv"></div>
     <h2>View</h2>
     <div class="btns">
-      <button data-view="ridge">Ridge side</button>
+      <button data-view="ridge">Solder side</button>
       <button data-view="comp">Component side</button>
       <button data-view="iso">3/4</button>
     </div>
-    <label class="chk"><input type="checkbox" id="jump" checked> jumper wires</label>
+    <label class="chk"><input type="checkbox" id="jump" checked> jumper wires / bridges</label>
+    <label class="chk" id="explode_row">plates apart <input type="range" id="ex" min="0" max="1" step="0.02" value="0" style="width:120px"></label>
     <label class="chk"><input type="checkbox" id="cu" checked> copper colour on ridges</label>
     <label class="chk">plastic opacity <input type="range" id="op" min="0.2" max="1" step="0.05" value="1" style="width:120px"></label>
-    <div class="sub" style="margin-top:8px">Component side = the view from the side the parts go in.
+    <div class="sub" style="margin-top:8px" id="note">Component side = the view from the side the parts go in.
       It matches KiCad's top view.</div>
     <details open><summary>report</summary><pre id="report"></pre></details>
   </div>
@@ -130,9 +154,14 @@ const cv = document.getElementById('cv');
 const gl = cv.getContext('webgl2', { antialias: true, alpha: false });
 if (!gl) document.getElementById('err').textContent = 'WebGL2 is not available in this browser.';
 document.getElementById('title').textContent = D.title;
-document.getElementById('sub').textContent = D.mode + ' · parts go in from the ' + (D.component_side === 'flat' ? 'flat side' : 'ridge side');
+document.getElementById('sub').textContent = D.mode + (D.two ? ' · two plates glued back to back, parts go in from the top plate'
+  : ' · parts go in from the ' + (D.component_side === 'flat' ? 'flat side' : 'ridge side'));
+if (!D.two) document.getElementById('explode_row').style.display = 'none';
+else document.getElementById('note').textContent = 'Top plate = component side (matches KiCad\'s top view); bottom plate = solder side. "plates apart" separates them.';
 const kv = document.getElementById('kv');
-for (const [k, v] of [['size', D.stats.size], ['jumpers', D.stats.jumpers], ['holes', D.stats.holes]])
+const rows = [['size', D.stats.size]].concat(D.two ? [['bridges', D.stats.bridges], ['top joints', D.stats['top joints']]] : [])
+  .concat(D.stats.jumpers || !D.two ? [['jumpers', D.stats.jumpers]] : []).concat([['holes', D.stats.holes]]);
+for (const [k, v] of rows)
   kv.insertAdjacentHTML('beforeend', `<div><span>${k}</span> ${v}</div>`);
 kv.insertAdjacentHTML('beforeend', `<div class="${D.ok ? 'ok' : 'fail'}">${D.ok ? 'rules OK' : 'rules NOT OK'}</div>`);
 document.getElementById('report').textContent = D.report || D.stats.rules;
@@ -161,22 +190,24 @@ function prog(vs, fs) {
   gl.linkProgram(p); return p;
 }
 const P = prog(`#version 300 es
-in vec3 aP; uniform mat4 uVP; out vec3 vW;
-void main(){ vW = aP; gl_Position = uVP * vec4(aP, 1.0); }`,
+in vec3 aP; in float aPl; uniform mat4 uVP; uniform float uX; out vec3 vW; out float vZ;
+void main(){ vec3 p = aP; p.z += aPl * uX; vW = p; vZ = abs(aP.z); gl_Position = uVP * vec4(p, 1.0); }`,
 `#version 300 es
 precision highp float;
-in vec3 vW; uniform vec3 uE; uniform float uBase, uEng, uA, uCu; out vec4 o;
+in vec3 vW; in float vZ; uniform vec3 uE; uniform float uBase, uEng, uEngT, uA, uCu; out vec4 o;
 void main(){
   vec3 n = normalize(cross(dFdx(vW), dFdy(vW)));
   vec3 v = normalize(uE - vW); if (dot(n, v) < 0.0) n = -n;
   vec3 c = vec3(0.86, 0.84, 0.78);
   float a = uA;
-  if (uCu > 0.5 && vW.z > uBase + 0.02) { c = vec3(0.85, 0.50, 0.24); a = 1.0; }
-  if (uEng > 0.0 && vW.z > 0.002 && vW.z < uEng + 0.005) c = vec3(0.42, 0.40, 0.37);
+  if (uCu > 0.5 && vZ > uBase + 0.02) { c = vec3(0.85, 0.50, 0.24); a = 1.0; }
+  if (uEng > 0.0 && vZ > 0.002 && vZ < uEng + 0.005) c = vec3(0.42, 0.40, 0.37);
+  if (uEngT > 0.0 && vZ > uBase - uEngT - 0.005 && vZ < uBase - 0.002) c = vec3(0.42, 0.40, 0.37);
   float d1 = max(dot(n, normalize(vec3(0.35, -0.55, 0.75))), 0.0);
   float d2 = max(dot(n, normalize(vec3(-0.6, 0.5, -0.45))), 0.0);
   float rim = pow(1.0 - max(dot(n, v), 0.0), 3.0);
-  o = vec4(c * (0.30 + 0.60 * d1 + 0.30 * d2) + vec3(0.08) * rim, a);
+  float hl = max(dot(n, v), 0.0);            // headlight, so views from below are lit too
+  o = vec4(c * (0.24 + 0.45 * d1 + 0.20 * d2 + 0.30 * hl) + vec3(0.08) * rim, a);
 }`);
 const PL = prog(`#version 300 es
 in vec3 aP; uniform mat4 uVP; void main(){ gl_Position = uVP * vec4(aP, 1.0); }`,
@@ -189,12 +220,16 @@ const vao = gl.createVertexArray(); gl.bindVertexArray(vao);
 const pb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, pb);
 gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(bytes(D.pos)), gl.STATIC_DRAW);
 const la = gl.getAttribLocation(P, 'aP'); gl.enableVertexAttribArray(la); gl.vertexAttribPointer(la, 3, gl.FLOAT, false, 0, 0);
+const plb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, plb);
+gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(bytes(D.plate)), gl.STATIC_DRAW);
+const pla = gl.getAttribLocation(P, 'aPl'); gl.enableVertexAttribArray(pla); gl.vertexAttribPointer(pla, 1, gl.FLOAT, false, 0, 0);
 const ib = gl.createBuffer(); gl.bindBuffer(gl.ELEMENT_ARRAY_BUFFER, ib);
 gl.bufferData(gl.ELEMENT_ARRAY_BUFFER, new Uint32Array(bytes(D.idx)), gl.STATIC_DRAW);
 gl.bindVertexArray(null);
 const lvao = gl.createVertexArray(); gl.bindVertexArray(lvao);
 const lines = [];
 for (const a of D.jumpers) for (let i = 0; i + 5 < a.length; i += 3) lines.push(...a.slice(i, i + 6));
+for (const a of D.bridges) lines.push(...a);
 const lb = gl.createBuffer(); gl.bindBuffer(gl.ARRAY_BUFFER, lb); gl.bufferData(gl.ARRAY_BUFFER, new Float32Array(lines), gl.STATIC_DRAW);
 const ll = gl.getAttribLocation(PL, 'aP'); gl.enableVertexAttribArray(ll); gl.vertexAttribPointer(ll, 3, gl.FLOAT, false, 0, 0);
 gl.bindVertexArray(null);
@@ -202,10 +237,11 @@ gl.bindVertexArray(null);
 const C = [(D.lo[0] + D.hi[0]) / 2, (D.lo[1] + D.hi[1]) / 2, (D.lo[2] + D.hi[2]) / 2];
 const R = Math.hypot(D.hi[0] - D.lo[0], D.hi[1] - D.lo[1]);
 const cam = { t: C.slice(), yaw: -Math.PI / 2, pitch: 0.9, dist: R * 1.5 };
-const views = { ridge: [-Math.PI / 2, 1.5], comp: [-Math.PI / 2, -1.5], iso: [-Math.PI / 2 + 0.5, 0.75] };
+const views = D.two ? { ridge: [-Math.PI / 2, -1.5], comp: [-Math.PI / 2, 1.5], iso: [-Math.PI / 2 + 0.5, 0.75] }
+                    : { ridge: [-Math.PI / 2, 1.5], comp: [-Math.PI / 2, -1.5], iso: [-Math.PI / 2 + 0.5, 0.75] };
 document.querySelectorAll('[data-view]').forEach(b => b.onclick = () => {
   const v = views[b.dataset.view]; cam.yaw = v[0]; cam.pitch = v[1]; cam.dist = R * 1.4; cam.t = C.slice(); draw(); });
-for (const id of ['jump', 'cu', 'op']) document.getElementById(id).oninput = draw;
+for (const id of ['jump', 'cu', 'op', 'ex']) document.getElementById(id).oninput = draw;
 let drag = null;
 cv.addEventListener('contextmenu', e => e.preventDefault());
 cv.addEventListener('mousedown', e => { drag = { x: e.clientX, y: e.clientY, pan: e.button === 2 || e.shiftKey }; cv.style.cursor = 'grabbing'; });
@@ -244,6 +280,8 @@ function render() {
   gl.uniform3fv(gl.getUniformLocation(P, 'uE'), eye);
   gl.uniform1f(gl.getUniformLocation(P, 'uBase'), D.base_h);
   gl.uniform1f(gl.getUniformLocation(P, 'uEng'), D.engrave);
+  gl.uniform1f(gl.getUniformLocation(P, 'uEngT'), D.engrave_top);
+  gl.uniform1f(gl.getUniformLocation(P, 'uX'), +document.getElementById('ex').value * R * 0.25);
   gl.uniform1f(gl.getUniformLocation(P, 'uCu'), document.getElementById('cu').checked ? 1 : 0);
   gl.uniform1f(gl.getUniformLocation(P, 'uA'), op);
   if (op < 1) { gl.enable(gl.BLEND); gl.blendFunc(gl.SRC_ALPHA, gl.ONE_MINUS_SRC_ALPHA); gl.depthMask(false); }
