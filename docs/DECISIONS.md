@@ -84,3 +84,19 @@ To change one, add a new entry that says it replaces the old one.
     - ASCII is preferred over symbols and icons.
     - The 3D view keeps its own shading ("displays know best how to portray 3D objects").
 19. **License: GPL-3.0-or-later (user's choice).** The project is open source.
+20. **White by default, snipped corners (user request; replaces the pressable colours of 18).**
+    - White is the default colour for text, outlines and pressable things at rest.
+    - The other colours are for highlights and organization:
+      - green: hover, OK, top-plate copper;
+      - magenta: warnings, bottom-plate copper;
+      - mint: active, changed from default, holes;
+      - red: errors.
+    - Pressable things go white to green on hover. Grey still means not pressable.
+    - Rectangles have their corners snipped at 45 degrees: two 45-degree bends instead of one
+      90-degree corner.
+      - Done with CSS `corner-shape: bevel` (Chromium 139+), so the outline follows the cut.
+      - Where that isn't supported the corners stay square (no rounding, no clipping that would
+        drop the outline).
+      - Applied to buttons, tabs, inputs, the view frames, the report and log boxes, the tooltip,
+        the setting rows' hover frame and the slider parts.
+      - The app icon's board outline matches.

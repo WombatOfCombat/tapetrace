@@ -83,10 +83,15 @@ uv run tapetrace gui --export-static FILE      # the offline page
 - **Progress events go to stderr only,** and only with `--progress`. Outputs must stay
   byte-identical with and without it (a test checks this).
 - **The `gui` settings section never changes an output.** It is left out of report.json.
-- **App look (DECISIONS 18):**
+- **App look (DECISIONS 18, 20):**
   - Black background; text and outlines only, all from the palette in `app.css`.
-  - Pressable = green swaps to magenta on hover; grey = not pressable (use `aria-disabled`, not
+  - **White is the default** for text and outlines. The colours are for highlights and
+    organization: green = hover/OK/top plate, magenta = warnings/bottom plate, mint =
+    active/changed/holes, red = errors (DECISIONS 20).
+  - Pressable = white at rest, green on hover; grey = not pressable (use `aria-disabled`, not
     `disabled`, so the hover help still shows).
+  - Boxes have 45-degree snipped corners: `border-radius: var(--cut); corner-shape: bevel` inside
+    `@supports`. Browsers without `corner-shape` get square corners, never round ones.
   - Every control and setting has hover help. Use ASCII (`[x]`, `( )`, `[+]`) rather than icons.
   - The 3D canvas keeps its own shading.
 - **The page's CSP forbids inline scripts and style attributes.** Set styles through CSSOM

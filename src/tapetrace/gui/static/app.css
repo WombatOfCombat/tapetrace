@@ -1,14 +1,18 @@
 /* tapetrace app. Rules: black background; only text and outlines; every colour from the palette.
-   Pressable = swaps green -> magenta on hover. Grey = not pressable. The 3D canvas keeps its own shading. */
+   White is the default for text and outlines; colours are for highlights and organization.
+   Pressable = white at rest, swaps to green on hover. Grey = not pressable.
+   Boxes have 45-degree snipped corners (corner-shape: bevel; square where unsupported).
+   The 3D canvas keeps its own shading. */
 :root {
   --bg: #000000;
-  --white: #ffffff;   /* text, plate edge, neutral outlines */
-  --green: #13c813;   /* pressable at rest, OK, top-plate copper */
-  --magenta: #c813c8; /* pressable on hover, warnings, bottom-plate copper */
+  --white: #ffffff;   /* the default: text, outlines, pressable at rest, plate edge */
+  --green: #13c813;   /* pressable on hover, OK, top-plate copper */
+  --magenta: #c813c8; /* warnings, bottom-plate copper */
   --mint: #54ffc0;    /* active, focus, changed from default, holes, bridges */
   --grey: #6e6e6e;    /* not pressable */
   --red: #ff4040;     /* errors, rules NOT OK, hand wires */
   --swap: 100ms;
+  --cut: 5px;         /* size of the 45-degree corner snip */
   --font: ui-monospace, "JetBrains Mono", "Fira Code", "DejaVu Sans Mono", "Liberation Mono", monospace;
 }
 @media (prefers-reduced-motion: reduce) { :root { --swap: 0ms; } }
@@ -16,7 +20,7 @@
 * { box-sizing: border-box; }
 html, body { margin: 0; height: 100%; background: var(--bg); color: var(--white);
   font: 13px/1.45 var(--font); }
-* { scrollbar-color: var(--green) var(--bg); scrollbar-width: thin; }
+* { scrollbar-color: var(--white) var(--bg); scrollbar-width: thin; }
 body { display: flex; flex-direction: column; overflow: hidden; }
 ::selection { background: var(--bg); color: var(--mint); }
 .dim { color: var(--grey); }
@@ -26,11 +30,11 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 
 /* ---- pressable things ------------------------------------------------------------------------ */
 .btn, .tab {
-  background: none; color: var(--green); border: 1px solid var(--green); border-radius: 0;
+  background: none; color: var(--white); border: 1px solid var(--white); border-radius: 0;
   font: inherit; padding: 2px 6px; cursor: pointer; white-space: nowrap;
   transition: color var(--swap) linear, border-color var(--swap) linear;
 }
-.btn:hover, .tab:hover { color: var(--magenta); border-color: var(--magenta); }
+.btn:hover, .tab:hover { color: var(--green); border-color: var(--green); }
 .btn[aria-disabled="true"], .btn[aria-disabled="true"]:hover,
 .tab[aria-disabled="true"], .tab[aria-disabled="true"]:hover { color: var(--grey); border-color: var(--grey); cursor: default; }
 .tab[aria-selected="true"], .tab[aria-selected="true"]:hover,
@@ -41,10 +45,10 @@ body { display: flex; flex-direction: column; overflow: hidden; }
 :focus-visible { outline: 1px solid var(--mint); outline-offset: 2px; }
 
 input[type=text] {
-  background: var(--bg); color: var(--white); border: 1px solid var(--green); border-radius: 0;
+  background: var(--bg); color: var(--white); border: 1px solid var(--white); border-radius: 0;
   font: inherit; padding: 2px 5px; transition: border-color var(--swap) linear;
 }
-input[type=text]:hover { border-color: var(--magenta); }
+input[type=text]:hover { border-color: var(--green); }
 input[type=text]:focus { border-color: var(--mint); outline: none; }
 input[type=text]:disabled, input[type=text]:disabled:hover { border-color: var(--grey); color: var(--grey); }
 input[type=text].bad { border-color: var(--red); }
@@ -52,15 +56,15 @@ input::placeholder { color: var(--grey); }
 
 input[type=range] { -webkit-appearance: none; appearance: none; background: none; width: 110px; height: 14px;
   vertical-align: middle; cursor: pointer; }
-input[type=range]::-webkit-slider-runnable-track { height: 6px; border: 1px solid var(--green); background: none;
+input[type=range]::-webkit-slider-runnable-track { height: 6px; border: 1px solid var(--white); background: none;
   transition: border-color var(--swap) linear; }
-input[type=range]::-moz-range-track { height: 6px; border: 1px solid var(--green); background: none; }
+input[type=range]::-moz-range-track { height: 6px; border: 1px solid var(--white); background: none; }
 input[type=range]::-webkit-slider-thumb { -webkit-appearance: none; width: 8px; height: 14px; margin-top: -5px;
-  background: var(--bg); border: 1px solid var(--green); transition: border-color var(--swap) linear; }
-input[type=range]::-moz-range-thumb { width: 8px; height: 14px; background: var(--bg); border: 1px solid var(--green);
+  background: var(--bg); border: 1px solid var(--white); transition: border-color var(--swap) linear; }
+input[type=range]::-moz-range-thumb { width: 8px; height: 14px; background: var(--bg); border: 1px solid var(--white);
   border-radius: 0; }
-input[type=range]:hover::-webkit-slider-runnable-track, input[type=range]:hover::-webkit-slider-thumb { border-color: var(--magenta); }
-input[type=range]:hover::-moz-range-track, input[type=range]:hover::-moz-range-thumb { border-color: var(--magenta); }
+input[type=range]:hover::-webkit-slider-runnable-track, input[type=range]:hover::-webkit-slider-thumb { border-color: var(--green); }
+input[type=range]:hover::-moz-range-track, input[type=range]:hover::-moz-range-thumb { border-color: var(--green); }
 
 /* ---- layout ----------------------------------------------------------------------------------- */
 #top { display: flex; align-items: center; gap: 14px; padding: 8px 12px; border-bottom: 1px solid var(--white);
@@ -153,3 +157,14 @@ pre { margin: 0; white-space: pre-wrap; overflow: auto; color: var(--white); bor
   border: 1px solid var(--white); padding: 6px 8px; white-space: pre-wrap; pointer-events: none; font-size: 12px; }
 #tip .t { color: var(--mint); }
 #tip .d { color: var(--grey); }
+
+/* ---- 45-degree snipped corners ---------------------------------------------------------------- */
+@supports (corner-shape: bevel) {
+  .btn, .tab, input[type=text], .stage, .stage3d, pre, #tip, .field {
+    border-radius: var(--cut); corner-shape: bevel;
+  }
+  .btn.bare { border-radius: 0; }
+  input[type=range]::-webkit-slider-runnable-track, input[type=range]::-webkit-slider-thumb {
+    border-radius: 2px; corner-shape: bevel;
+  }
+}

@@ -148,3 +148,12 @@ ecc83 2 jumpers; Nano 6; Uno 3; crossing 1; fan-out 0; pic 47 jumpers + 2 hand w
     - `install.sh` and `--uninstall` tested in a temporary HOME, both the uv and the venv path;
       `desktop-file-validate` passes; the installed app serves its page and exits when idle.
   - Committed at the user's request.
+- **2026-11-22 (restyle).** User requests: white is the default colour, the other colours are for
+  highlights and organization; rectangles get 45-degree snipped corners. See DECISIONS 20.
+  - **Changed:** `app.css` (palette roles; pressable is white, green on hover; `corner-shape: bevel`
+    with square corners as the fallback) and `icon.svg` / `assets/tapetrace.svg`.
+  - **Note:** `out/examples/*.kicad_pcb` were stale (written before the fixtures got Fab outlines),
+    so the Nano carrier came out as 9 bridges + 0 top joints instead of 3 + 8. They were
+    regenerated from `tests/fixtures/boards.py` (`out/` is not versioned).
+  - **Verified:** headless Chromium 155 screenshots: bevels on every box, white rest, green hover,
+    mint selection. `pytest -m "not slow"` passes.
