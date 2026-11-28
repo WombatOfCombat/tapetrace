@@ -60,6 +60,8 @@ def check(lay: Layout, cfg: Config) -> dict:
             d["side"] = side
         return d
 
+    # Side each part's body sits on (two plates only); holes without a part keep the top-plate rule.
+    body_layer = {c.ref: (1 if c.side == "F" else 0) for c in lay.board.components} if two else {}
     min_found = None
     allcu_by = {}
     for layer, side in sides:
@@ -109,12 +111,14 @@ def check(lay: Layout, cfg: Config) -> dict:
                 for h in lay.holes:
                     if not h.plated and allcu.distance(h.poly) < gap - 1e-6:
                         out["edge"].append(tag({"at": [round(h.x, 2), round(h.y, 2)], "hole": h.label}, side))
-        # ---- ring of ridge left round each plated hole (top plate: only where it has copper) --------
+        # ---- ring of ridge left round each plated hole (on the part's body side, which is the top
+        # plate unless the part sits on B.Cu: only where that side has copper) ------------------------
         cu_minus_holes = allcu.difference(holes) if (allcu is not None and holes is not None) else allcu
         for h in lay.holes:
             if not h.plated:
                 continue
-            if layer == 1 and (allcu is None or not allcu.intersects(h.poly.buffer(cfg.copper.min_ring))):
+            if layer == body_layer.get(h.label.split(".", 1)[0], 1) and (
+                    allcu is None or not allcu.intersects(h.poly.buffer(cfg.copper.min_ring))):
                 continue
             ring = h.poly.buffer(cfg.copper.min_ring - 0.02, quad_segs=4).difference(h.poly)
             if cu_minus_holes is None or not cu_minus_holes.buffer(1e-3).contains(ring):

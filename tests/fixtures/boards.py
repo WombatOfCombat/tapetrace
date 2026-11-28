@@ -180,6 +180,14 @@ def tracked_clean_board() -> str:
     return tracked_board(clean=True)
 
 
+def back_side_socket_board() -> str:
+    """A header on top wired to a 1x3 socket on the back (B.Cu): the socket's body covers its pins on the
+    bottom plate, so its joints (and pads) belong on the top plate."""
+    top = header("J1", 10, 8, ["A", "B", "C"])
+    back = header("J2", 30, 8, ["A", "B", "C"])
+    back.side = "B"
+    return board_text([top, back], (0, 0, 40, 25))
+
 UNO_TOP_10 = ["SCL", "SDA", "AREF", "GND", "D13", "D12", "D11", "D10", "D9", "D8"]
 UNO_TOP_8 = ["D7", "D6", "D5", "D4", "D3", "D2", "D1", "D0"]
 UNO_POWER = ["NC", "IOREF", "RESET", "3V3", "5V", "GND", "GND2", "VIN"]

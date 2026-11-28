@@ -3,6 +3,7 @@ import json
 
 import pytest
 from shapely.geometry import LineString, Point
+from shapely.ops import unary_union
 
 from tapetrace import drc
 from tapetrace.config import load_config
@@ -140,3 +141,18 @@ def test_real_single_layer_demo_keeps_its_tracks_placement_and_outline(tmp_path)
     assert rep["board_size"] == pytest.approx([52.07, 46.36], abs=0.05)     # the designed outline
     assert len(rep["kept_nets"]) >= 6
     assert rep["stats"]["unrouted_pads"] == 0
+
+
+def test_back_side_part_needs_no_ring_under_its_body(write_board):
+    lay, cfg = route(write_board("back_side_socket_board"))
+    assert lay.stats["unrouted_pads"] == 0
+    rep = drc.check(lay, cfg)
+    assert rep["ring"] == [] and rep["ok"], rep["summary"]
+    # the bottom plate (J2's body side) really has no pad there: the skip was exercised
+    bottom = unary_union([g for g in lay.plate_copper(0).values() if not g.is_empty])
+    j2 = [Point(lay.pad_xy[lab]) for lab in lay.pad_net if lab.startswith("J2.")]
+    assert j2 and not any(bottom.intersects(q.buffer(0.2)) for q in j2)
+    # the top plate (its solder side) is still checked: drop J2.1's copper there and it is flagged
+    net = lay.pad_net["J2.1"]
+    lay.copper_top[net] = lay.copper_top[net].difference(j2[0].buffer(3.0))
+    assert any(r["pad"].startswith("J2.") for r in drc.check(lay, cfg)["ring"])
