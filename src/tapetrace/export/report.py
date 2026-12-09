@@ -7,6 +7,10 @@ import math
 from ..config import Config
 from ..layout import Layout
 
+JOINT_NOTE = ("**Every pin needs solder.** Tape laid over a pin, or contact through the tape's adhesive, is "
+              "not a joint: it opens when the board flexes, and the adhesive usually doesn't conduct even "
+              "on tape sold as conductive. Solder across tape seams too.")
+
 
 def continuity(lay: Layout, near: float = 3.2, limit: int = 60) -> dict:
     """Pairs to probe with a multimeter after cutting the tape."""
@@ -165,7 +169,7 @@ def write_reports(out_dir: str, lay: Layout, cfg: Config, drc: dict, mesh: dict,
               "5. Insert parts from the top plate. Solder every pin on the bottom plate, and the listed "
               "component-side joints on the top plate too.",
               "6. Fit the bridges (wire through, solder both sides), add any hand wires, then run the continuity "
-              "checklist."]
+              "checklist.", "", JOINT_NOTE]
         with open(f"{out_dir}/report.md", "w") as f:
             f.write("\n".join(L) + "\n")
         return data
@@ -175,7 +179,7 @@ def write_reports(out_dir: str, lay: Layout, cfg: Config, drc: dict, mesh: dict,
           "(one cut down the middle of narrow slots is enough), peel the waste.",
           "3. Poke each hole through the tape from the ridge side.",
           "4. Insert parts from the flat side (the engraved guide shows where), solder on the tape quickly.",
-          "5. Add jumpers on the flat side, then run the continuity checklist."]
+          "5. Add jumpers on the flat side, then run the continuity checklist.", "", JOINT_NOTE]
     with open(f"{out_dir}/report.md", "w") as f:
         f.write("\n".join(L) + "\n")
     return data

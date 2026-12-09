@@ -156,3 +156,10 @@ def test_back_side_part_needs_no_ring_under_its_body(write_board):
     net = lay.pad_net["J2.1"]
     lay.copper_top[net] = lay.copper_top[net].difference(j2[0].buffer(3.0))
     assert any(r["pad"].startswith("J2.") for r in drc.check(lay, cfg)["ring"])
+
+
+@pytest.mark.parametrize("sides", [1, 2])
+def test_report_says_every_pin_needs_solder(tmp_path, write_board, sides):
+    convert(write_board("interleaved_board"), tmp_path, f"process.sides={sides}")
+    md = (tmp_path / "report.md").read_text()
+    assert "**Every pin needs solder.**" in md and "is not a joint" in md
